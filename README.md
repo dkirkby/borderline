@@ -52,7 +52,7 @@ These menu options are remembered on each device. All are off at first except wa
   light on the night side.
 - **Earth clock** shades the night side of the globe. Each minute of play is a day on earth, starting at midnight UTC on
   1 January 2027, and the sun is where it would really be at that date and time (`web/js/sun.js`).
-- **All borders** draws every country's outline in light gray, without names.
+- **All borders** draws the outline of every country that isn't filled in, coasts included, in light gray without names.
 - **Target** shows and names the country you are heading for.
 - **Water lines** draws rings that drift out from the coasts of the countries you have visited, as on old engraved maps.
   They show where a country meets the sea, but not which sea, and take the place of a line along the coast. Stretches of land border get none, and the rings stand still
@@ -61,8 +61,8 @@ These menu options are remembered on each device. All are off at first except wa
 
 Terrain and urban work alone or together, and only on countries that are filled in. Only the tiles in view are downloaded.
 
-Borders are drawn between countries and, with water lines off, along coasts. An island that belongs to one country never
-gets an outline, except when a hint points at it.
+Filled countries have lines along their borders and, with water lines off, along their coasts. An island that belongs to
+one country gets none once it is filled in.
 
 **Explore** in the menu leaves the game and shows every country with its name, in whatever style is chosen. **Restart**
 goes back to the start of the same game. After a game, **Study the map** does the same with your route picked out.
@@ -106,6 +106,9 @@ It needs `ne_10m_admin_0_map_units.geojson` and `ne_10m_geography_marine_polys.g
 Which places are separate, merged or left out is decided in `tools/places.py`. Natural Earth draws Crimea and Western
 Sahara by who controls them, so `build_places()` in `tools/build_data.py` redraws those two. Water names, aliases and
 which waters count as part of a bigger one (for messages only) are in `tools/waters.py`.
+
+Names sit where Natural Earth puts them. A country merged from several of its units, such as Serbia, has no such point, so
+`middle()` picks the spot nearest the centre of its biggest piece that isn't close to an edge.
 
 `shores()` in the same file works out which edges of each outline are coast, for the water lines. Neighbours share their
 borders exactly, so an edge that only one country has is coast. It leaves out river mouths under 3 km wide and a few gaps

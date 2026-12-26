@@ -84,11 +84,12 @@ export function atlasGeometry(entries) {
 // `shores` says which edges are coast, as runs of edges for each ring (see tools/build_data.py). Each
 // edge's "coast" value is 0 on a border, 1 on a coast and 2 round an island with no borders at all.
 export function outlineGeometry(polygons, closed = true, shores = null) {
-  const from = [], to = [], coast = [];
+  const from = [], to = [], coast = [], starts = []; // starts: the first edge of each ring
   for (const [r, ring] of polygons.flat().entries()) {
     const pts = decode(ring);
     const wet = shores ? coastEdges(shores[r], pts.length) : [];
     const first = coast.length;
+    starts.push(first);
     for (let i = 0; i < pts.length - (closed ? 0 : 1); i++) {
       const a = pts[i], b = pts[(i + 1) % pts.length];
       // Cuts along the antimeridian and round the pole are not real edges.
@@ -113,6 +114,7 @@ export function outlineGeometry(polygons, closed = true, shores = null) {
   g.setAttribute("to", new THREE.InstancedBufferAttribute(new Float32Array(to), 3));
   g.setAttribute("coast", new THREE.InstancedBufferAttribute(new Float32Array(coast), 1));
   g.userData.coastal = coast.some((c) => c > 0);
+  g.userData.starts = starts;
   g.instanceCount = from.length / 3;
   return g;
 }

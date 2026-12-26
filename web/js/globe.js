@@ -127,7 +127,7 @@ const LINE = {
   vertexShader: /* glsl */ `
     attribute vec3 from; attribute vec3 to; attribute float coast;
     uniform vec2 pixels; uniform float width; varying vec3 vN;
-    uniform float coasts; // which coasts to draw: 0 none, 1 all but those of undivided islands, 2 all
+    uniform float coasts; // which coasts to draw: 0 none, 1 all but those of undivided islands, 2 all (but never those marked 3)
     void main() {
       if (coast > coasts + 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } // off the screen
       vec4 a = modelMatrix * vec4(from, 1.0), b = modelMatrix * vec4(to, 1.0);
@@ -276,7 +276,7 @@ export class Globe {
     this.invalidate();
   }
 
-  // All borders in light gray, with no names.
+  // All borders in light gray, with no names, and the coasts of countries that are not filled.
   setBorders(on) {
     this.bordersOn = on;
     this.#drawBorders();
@@ -335,15 +335,23 @@ export class Globe {
     if (show && !this.borders) {
       const names = Object.keys(this.shapes.outlines);
       const all = outlineGeometry(names.flatMap((n) => this.shapes.outlines[n]), true, names.flatMap((n) => this.shapes.shores[n]));
+      const coasts = { value: 1 };
       const line = () => {
         const mesh = new THREE.Mesh(all, this.#material(LINE, {
-          color: { value: new THREE.Color() }, opacity: { value: 1 }, width: { value: 1 }, coasts: this.shared.coasts, pixels: this.shared.pixels,
+          color: { value: new THREE.Color() }, opacity: { value: 1 }, width: { value: 1 }, coasts, pixels: this.shared.pixels,
         }));
         mesh.frustumCulled = false;
         this.earth.add(mesh);
         return mesh;
       };
       this.borders = { line: line(), core: line() };
+      const coast = all.attributes.coast.array;
+      let ring = 0;
+      this.borders.coasts = names.map((name) => { // where each country's edges are, and what they were
+        const start = all.userData.starts[ring];
+        ring += this.shapes.shores[name].length;
+        return { name, start, own: coast.slice(start, all.userData.starts[ring]), filled: false };
+      });
       this.borders.core.material.uniforms.color.value.set("#fbf7e6");
       this.borders.core.material.uniforms.width.value = 0.7;
     }
@@ -358,6 +366,20 @@ export class Globe {
       core.renderOrder = 2.9;
     }
     this.invalidate();
+  }
+
+  // Filled countries have their own way of showing a coast, so mark theirs not to be drawn in gray.
+  #drawCoasts() {
+    const { line, coasts } = this.borders;
+    line.material.uniforms.coasts.value = this.studying ? this.shared.coasts.value : 2;
+    const { coast } = line.geometry.attributes;
+    for (const c of coasts) {
+      const filled = !!this.places.get(c.name)?.filled;
+      if (filled === c.filled) continue;
+      c.filled = filled;
+      coast.array.set(filled ? c.own.map((v) => v && 3) : c.own, c.start);
+      coast.needsUpdate = true;
+    }
   }
 
   hide(name) {
@@ -568,6 +590,7 @@ export class Globe {
     const heavy = 1.5 + 1.1 * close;
     const textured = this.layers.layers.texture.on;
     this.shared.coasts.value = this.waterlinesOn ? 0 : 1;
+    if (this.borders) this.#drawCoasts();
     for (const p of this.places.values()) {
       p.line.material.uniforms.coasts.value = p.style === "hint" ? 2 : this.shared.coasts.value; // a hint is only an outline
       const width = p.style === "active" ? heavy : p.style === "hint" ? heavy * 0.7 : 1;

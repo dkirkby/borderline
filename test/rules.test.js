@@ -371,3 +371,31 @@ test("islands of one country are told apart from shared ones", () => {
   assert.deepEqual([...kinds("Haiti")].sort(), [0, 1, 2]); // a shared island and some small ones of its own
   assert.deepEqual([...kinds("Russia")].sort(), [0, 1, 2]);
 });
+
+test("Crimea is in Ukraine, and in no other country", () => {
+  const { outlines } = JSON.parse(readFileSync(new URL("../web/data/shapes.json", import.meta.url)));
+  const holds = (ring, [px, py]) => { // even-odd rule
+    const pts = [];
+    let x = 0, y = 0, inside = false;
+    for (let i = 0; i < ring.length; i += 2) pts.push([(x += ring[i]) / 1e4, (y += ring[i + 1]) / 1e4]);
+    pts.forEach(([x1, y1], i) => {
+      const [x0, y0] = pts.at(i - 1);
+      if (y0 > py !== y1 > py && px < x0 + (py - y0) * (x1 - x0) / (y1 - y0)) inside = !inside;
+    });
+    return inside;
+  };
+  const owners = (at) => Object.keys(outlines).filter((n) => outlines[n].some((p) => p.filter((ring) => holds(ring, at)).length % 2));
+  for (const at of [[34.1, 45.0], [33.86, 44.75], [36.4, 45.3]]) assert.deepEqual(owners(at), ["Ukraine"]); // Simferopol, Bakhchysarai, Kerch
+  assert.deepEqual(owners([37.6, 55.75]), ["Russia"]);
+});
+
+test("merged countries are named near their middle", () => {
+  const near = (name, lon, lat) => {
+    const [x, y] = world.places[name].label;
+    assert.ok(Math.hypot(x - lon, y - lat) < 1, `${name} is named at ${x}, ${y}`);
+  };
+  near("Serbia", 20.8, 44.2);
+  near("Iraq", 43.5, 33.2);
+  near("United Kingdom", -2, 53.8);
+  near("Syria", 38.4, 35);
+});

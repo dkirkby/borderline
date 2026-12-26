@@ -7,7 +7,7 @@ Run:  .venv/bin/python tools/build_data.py
 """
 import collections, json, math, pathlib
 import numpy as np
-import shapely
+import shapely, shapely.affinity
 from shapely.geometry import shape, Point, MultiPolygon
 from shapely.ops import unary_union
 from places import MERGE, DROP, RENAME, ALIASES, NOT_TARGETS, EXTRA_TARGETS, EXTRA_BORDERS, COLORS
@@ -42,8 +42,20 @@ def polys(g):
 
 
 # ---------------------------------------------------------------- places
+def middle(g):
+    """Where to put a name: the point nearest the centre of the biggest piece that is not close to its edge."""
+    big = max(polys(g), key=lambda p: p.area)
+    k = math.cos(math.radians(big.centroid.y))  # so that a degree is as wide as it is high
+    flat = shapely.affinity.scale(big, k, 1, origin=(0, 0))
+    widest = shapely.maximum_inscribed_circle(flat, 0.01).length
+    roomy = flat.buffer(-0.6 * widest)
+    spot = flat.centroid if roomy.contains(flat.centroid) else shapely.shortest_line(roomy, flat.centroid).interpolate(0)
+    return spot.x / k, spot.y
+
+
 def build_places():
-    parts, info = collections.defaultdict(list), {}
+    """-> {name: shape}, {name: Natural Earth's properties}"""
+    parts, units = collections.defaultdict(list), collections.defaultdict(list)
     for f in load("ne_10m_admin_0_map_units"):
         p = f["properties"]
         unit = p["GEOUNIT"]
@@ -51,14 +63,14 @@ def build_places():
             continue
         name = MERGE.get(unit, RENAME.get(unit, unit))
         parts[name].append(shapely.make_valid(shape(f["geometry"])))
-        if unit not in MERGE or name not in info:
-            info[name] = p
+        units[name].append((unit == name, parts[name][-1].area, len(units[name]), p))
     geo = {n: unary_union(g) for n, g in parts.items()}
 
     # Crimea: Natural Earth draws de facto control; follow the UN position instead.
-    crimea = [p for p in polys(geo["Russia"]) if p.contains(Point(34.0, 45.2))]
+    russia = polys(geo["Russia"])
+    crimea = [p for p in russia if p.contains(Point(34.0, 45.2))]
     assert len(crimea) == 1 and crimea[0].area < 5, "Crimea is not a separate polygon"
-    geo["Russia"] = MultiPolygon([p for p in polys(geo["Russia"]) if p is not crimea[0]])
+    geo["Russia"] = MultiPolygon([p for p in russia if p is not crimea[0]])
     geo["Ukraine"] = unary_union([geo["Ukraine"], crimea[0]])
 
     # Western Sahara: Natural Earth gives Morocco everything it controls. Follow the territory's own northern border
@@ -69,6 +81,16 @@ def build_places():
     geo["Western Sahara"] = unary_union([geo["Western Sahara"], south])
     geo["Morocco"] = shapely.difference(geo["Morocco"], south)
     geo = {n: MultiPolygon(polys(g)) for n, g in geo.items()}
+    # A place made of several units takes after the one with its name, or else the biggest. If that is
+    # not nearly all of it, the unit's own label would be off to one side.
+    info = {}
+    for n, us in units.items():
+        _, area, _, p = max(us)
+        info[n] = p if area > 0.9 * sum(u[1] for u in us) else {**p, **dict(zip(("LABEL_X", "LABEL_Y"), middle(geo[n])))}
+    names, shapes = list(geo), list(geo.values())
+    for i, j in shapely.STRtree(shapes).query(shapes, predicate="intersects").T:
+        overlap = shapely.intersection(shapes[i], shapes[j]).area if i < j else 0
+        assert overlap < 1e-6, f"{names[i]} and {names[j]} overlap by {overlap} square degrees"
     return dict(sorted(geo.items())), info
 
 
