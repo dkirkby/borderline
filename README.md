@@ -47,6 +47,10 @@ These menu options are off at first and remembered on each device:
 - **Earth clock** shades the night side of the globe. Each minute of play is a day on earth, starting at midnight UTC on
   1 January 2027, and the sun is where it would really be at that date and time (`web/js/sun.js`).
 - **All borders** draws every country's outline in light gray, without names.
+- **Water lines** draws rings that drift out from the coasts of the countries you have visited, as on old engraved maps.
+  They show where a country meets the sea, but not which sea. Stretches of land border get none, and the rings stand still
+  on devices set to reduce motion. The idea comes from Olivia Vane's [notebooks on
+  waterlines](https://observablehq.com/@oliviafvane/-/collection/watermarks).
 
 Satellite texture, relief and urban texture work alone or together, and only on places you have visited. Only the tiles in view are downloaded.
 
@@ -73,6 +77,7 @@ needed. **Compact letter pad** in the menu turns it off.
 | `web/js/pad.js` | Letter pad for phones |
 | `web/js/layers.js` | Streams and draws the texture, relief and city light tiles |
 | `web/js/urban.js` | Makes the pattern of streets and buildings |
+| `web/js/waterlines.js` | Draws the rings along the coasts |
 | `web/js/geometry.js` | Outlines and coasts to meshes on the sphere |
 | `web/js/main.js` | Connects the game to the page |
 | `test/rules.test.js` | `npm test` |
@@ -90,6 +95,10 @@ It needs `ne_10m_admin_0_map_units.geojson` and `ne_10m_geography_marine_polys.g
 Which places are separate, merged or left out is decided in `tools/places.py`. Natural Earth draws Crimea and Western
 Sahara by who controls them, so `build_places()` in `tools/build_data.py` redraws those two. Water names, aliases and
 which waters count as part of a bigger one (for messages only) are in `tools/waters.py`.
+
+`shores()` in the same file works out which edges of each outline are coast, for the water lines. Neighbours share their
+borders exactly, so an edge that only one country has is coast. It leaves out river mouths under 3 km wide and a few gaps
+between borders on land, such as Bir Tawil between Egypt and Sudan.
 
 ### Map tiles
 

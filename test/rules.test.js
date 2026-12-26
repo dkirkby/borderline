@@ -323,3 +323,15 @@ test("every city light tile can be reached from the ones above it", () => {
     }
   }
 });
+
+test("water lines follow the coast and nothing else", () => {
+  const { outlines, shores } = JSON.parse(readFileSync(new URL("../web/data/shapes.json", import.meta.url)));
+  const coastal = new Set(Object.values(world.waters).flatMap((w) => Object.keys(w.km)));
+  for (const [name, polygons] of Object.entries(outlines)) {
+    const rings = polygons.flat();
+    assert.equal(shores[name].length, rings.length, name);
+    shores[name].forEach((runs, i) => assert.ok(runs.reduce((a, b) => a + b, 0) <= rings[i].length / 2, name));
+    assert.equal(shores[name].some((runs) => runs.length > 0), coastal.has(name), name);
+  }
+  assert.equal(shores.Belgium.flat().length, 2); // one stretch, without the port of Antwerp
+});

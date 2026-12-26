@@ -81,10 +81,12 @@ export function atlasGeometry(entries) {
   return g;
 }
 
-export function outlineGeometry(polygons, closed = true) {
-  const from = [], to = [];
-  for (const ring of polygons.flat()) {
+// `shores` says which edges are coast, as runs of edges for each ring (see tools/build_data.py).
+export function outlineGeometry(polygons, closed = true, shores = null) {
+  const from = [], to = [], coast = [];
+  for (const [r, ring] of polygons.flat().entries()) {
     const pts = decode(ring);
+    const wet = shores && coastEdges(shores[r], pts.length);
     for (let i = 0; i < pts.length - (closed ? 0 : 1); i++) {
       const a = pts[i], b = pts[(i + 1) % pts.length];
       // Cuts along the antimeridian and round the pole are not real edges.
@@ -96,6 +98,7 @@ export function outlineGeometry(polygons, closed = true) {
         const q = toVector(a.x + (b.x - a.x) * k / n, a.y + (b.y - a.y) * k / n);
         from.push(p.x, p.y, p.z);
         to.push(q.x, q.y, q.z);
+        if (shores) coast.push(wet[i]);
         p = q;
       }
     }
@@ -105,8 +108,21 @@ export function outlineGeometry(polygons, closed = true) {
   g.setIndex([0, 1, 2, 0, 2, 3]);
   g.setAttribute("from", new THREE.InstancedBufferAttribute(new Float32Array(from), 3));
   g.setAttribute("to", new THREE.InstancedBufferAttribute(new Float32Array(to), 3));
+  if (shores) g.setAttribute("coast", new THREE.InstancedBufferAttribute(new Float32Array(coast), 1));
+  g.userData.coastal = coast.includes(1);
   g.instanceCount = from.length / 3;
   return g;
+}
+
+// Runs of edges, land first -> 1 for each edge that is coast, else 0
+export function coastEdges(runs, count) {
+  const wet = new Array(count).fill(0);
+  for (let k = 0, i = 0; k < runs.length; k += 2) {
+    i += runs[k];
+    const end = k + 1 < runs.length ? i + runs[k + 1] : count;
+    while (i < end) wet[i++] = 1;
+  }
+  return wet;
 }
 
 const FACES = [ // [normal, u axis, v axis] for the six sides of a cube round the globe

@@ -3,6 +3,7 @@
 // plus a viewing height, so tilt or a texture map can be added without changing callers.
 import * as THREE from "three";
 import { Layers } from "./layers.js";
+import { Waterlines } from "./waterlines.js";
 import { fillGeometry, atlasGeometry, outlineGeometry, waterGeometry, toVector, DEG } from "./geometry.js";
 
 THREE.ColorManagement.enabled = false; // colours below are plain sRGB
@@ -186,6 +187,11 @@ export class Globe {
     this.night.renderOrder = 2.95; // over the surface, under the outlines of visited places
     this.night.frustumCulled = this.night.visible = false;
     this.scene.add(this.night);
+    this.waterlines = new Waterlines({
+      uniforms: { ...sheet, camera: this.shared.camera, density: this.shared.density,
+        clock: this.shared.clock, sun: this.night.material.uniforms.sun }, vertexShader: SHEET_VERTEX, glsl: SHADING + SHEET,
+    });
+    this.scene.add(this.waterlines.mesh);
 
     this.#controls();
     new ResizeObserver(() => this.#resize()).observe(canvas);
@@ -218,7 +224,7 @@ export class Globe {
         color: { value: new THREE.Color() }, opacity: { value: 0 },
       }));
       Object.assign(fill.material, MARK);
-      const line = new THREE.Mesh(outlineGeometry(rings), this.#material(LINE, {
+      const line = new THREE.Mesh(outlineGeometry(rings, true, this.shapes.shores[name]), this.#material(LINE, {
         color: { value: new THREE.Color("#22343d") }, opacity: { value: 0 }, width: { value: 1 }, pixels: this.shared.pixels,
       }));
       // A light line inside the dark one keeps borders clear over satellite texture.
@@ -253,6 +259,12 @@ export class Globe {
     this.labelLayer.dataset.texture = this.layers.layers.texture.on;
     this.#drawBorders();
     return ok;
+  }
+
+  // Draw moving rings in the water along the coasts of filled countries.
+  setWaterlines(on) {
+    this.waterlinesOn = on;
+    this.invalidate();
   }
 
   // Shade the night side. `sun` is called for each frame and gives { at: [lon, lat], moving },
@@ -319,7 +331,8 @@ export class Globe {
   #drawBorders() {
     const show = this.studying || this.bordersOn;
     if (show && !this.borders) {
-      const all = outlineGeometry(Object.values(this.shapes.outlines).flat());
+      const names = Object.keys(this.shapes.outlines);
+      const all = outlineGeometry(names.flatMap((n) => this.shapes.outlines[n]), true, names.flatMap((n) => this.shapes.shores[n]));
       const line = () => {
         const mesh = new THREE.Mesh(all, this.#material(LINE, {
           color: { value: new THREE.Color() }, opacity: { value: 1 }, width: { value: 1 }, pixels: this.shared.pixels,
@@ -579,13 +592,17 @@ export class Globe {
     if (sun) this.night.material.uniforms.sun.value.copy(this.sunward).applyQuaternion(this.earth.quaternion);
     this.scene.updateMatrixWorld();
     this.layers.update(this.camera, this.earth, d, this.size[1] / 2 / this.half[1] * this.renderer.getPixelRatio());
+    const coasts = !this.waterlinesOn ? [] : this.studying ? [{ geometry: this.borders.line.geometry, opacity: 1 }]
+      : [...this.places.values()].filter((p) => p.filled).map((p) => ({ geometry: p.line.geometry, opacity: p.line.material.uniforms.opacity.value }));
+    const rippling = coasts.some((c) => c.geometry.userData.coastal) && !this.reduceMotion.matches;
+    this.waterlines.update(this.renderer, this.camera, this.earth, this.size, this.size[1] / 2 / this.half[1] / this.height, coasts, rippling ? now : null);
     this.renderer.render(this.scene, this.camera);
     this.#placeLabels();
     this.onview(this);
     if (this.flight || this.fades.size || this.spinning || settling) this.invalidate();
-    else if (sun?.moving) { // slow enough that 30 frames a second will do
-      clearTimeout(this.sunrise);
-      this.sunrise = setTimeout(() => this.invalidate(), 30);
+    else if (sun?.moving || rippling) { // slow enough that 30 frames a second will do
+      clearTimeout(this.tick);
+      this.tick = setTimeout(() => this.invalidate(), 30);
     }
   }
 

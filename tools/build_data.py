@@ -1,7 +1,7 @@
 """Turn the Natural Earth 1:10m layers into the two files the game loads.
 
   web/data/world.json   places, waters, land borders, coast-to-coast distances
-  web/data/shapes.json  simplified country outlines and coast points for drawing
+  web/data/shapes.json  simplified country outlines, coast points and which edges are coast, for drawing
 
 Run:  .venv/bin/python tools/build_data.py
 """
@@ -18,6 +18,7 @@ RAW, OUT = ROOT / "data/raw", ROOT / "web/data"
 EARTH_KM = 6371.0088
 SIMPLIFY_DEG = 0.012     # outline simplification tolerance
 COAST_TOL_DEG = 0.03     # how close a coast must be to a water polygon to count
+MIN_MOUTH_KM = 3.0       # an inlet narrower than this gets no waterlines, if the place has another coast
 MIN_COAST_KM = 2.0       # ignore incidental contact shorter than this
 BORDER_TOL_DEG = 1e-6
 
@@ -287,6 +288,51 @@ def encode(ring):
     return np.vstack([q[:1], np.diff(q, axis=0)]).ravel().tolist()
 
 
+
+def shores(outlines, coasts):
+    """Which edges of each outline are coast -> {place: one list per ring}. A list gives lengths of
+    runs of edges, land first: [] is all land, [0] all coast, [12, 30] land, coast, then land again."""
+    owners, rings = collections.Counter(), {}
+    for n, shape_ in outlines.items():
+        rings[n] = [(k, np.array(r).reshape(-1, 2).cumsum(axis=0)) for p in shape_ for k, r in enumerate(p)]
+        for _, pts in rings[n]:
+            for a, b in zip(map(tuple, pts), map(tuple, np.roll(pts, -1, axis=0))):
+                if a != b:
+                    owners[min(a, b), max(a, b)] += 1
+    points = collections.defaultdict(list)
+    for places in coasts.values():
+        for n, c in places.items():
+            points[n].append(np.array(c).reshape(-1, 2) / 100)
+    out, dropped = {}, []
+    for n, each in rings.items():
+        sea = shapely.MultiPoint(np.concatenate(points[n])) if points[n] else None
+        out[n] = []
+        for hole, pts in each:
+            ends = np.roll(pts, -1, axis=0)
+            # Neighbours share their border point for point, so an edge with one owner is coast ...
+            wet = np.array([a != b and owners[min(a, b), max(a, b)] == 1 for a, b in zip(map(tuple, pts), map(tuple, ends))])
+            if wet.any() and not wet.all():
+                start = int(np.argmin(wet))
+                order = np.roll(np.arange(len(wet)), -start)
+                runs = [r for r in np.split(order, np.flatnonzero(np.diff(wet[order])) + 1) if wet[r[0]]]
+                for r in runs:
+                    path = np.vstack([pts[r], ends[r[-1]]]) / 1e4
+                    mouth = float(np.linalg.norm(np.diff(xyz(path[[0, -1]]), axis=0))) * EARTH_KM
+                    # ... unless it is a gap between two borders on land, or a river mouth.
+                    if sea is None or shapely.distance(shapely.LineString(path), sea) > 0.06 or (mouth < MIN_MOUTH_KM and len(runs) > 1):
+                        wet[r] = False
+                        dropped.append((n, *np.round(path[len(path) // 2], 1).tolist()))
+            elif wet.all() and hole: # small gaps in the border data, not lakes
+                wet[:] = False
+                dropped.append((n, "hole", *np.round(pts[0] / 1e4, 1).tolist()))
+            runs = np.diff(np.flatnonzero(np.diff(np.r_[False, wet])) , prepend=-1).tolist()
+            if runs:
+                runs[0] = int(np.argmax(wet))
+            out[n].append(runs)
+    print("no waterlines at:", dropped)
+    return out
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     geo, info = build_places()
@@ -370,7 +416,7 @@ def main():
     print(nv, "outline vertices")
     dump = lambda name, d: (OUT / name).write_text(json.dumps(d, ensure_ascii=False, separators=(",", ":")))
     dump("world.json", {"earthKm": EARTH_KM, "places": places_out, "waters": waters_out, "groups": GROUPS})
-    dump("shapes.json", {"outlines": outlines, "coasts": coast_draw, "divides": divides(waters)})
+    dump("shapes.json", {"outlines": outlines, "coasts": coast_draw, "shores": shores(outlines, coast_draw), "divides": divides(waters)})
     for f in OUT.iterdir():
         print(f.name, f.stat().st_size)
     print("shortest borders:", sorted(((round(l, 4), *k) for k, l in lengths.items()))[:25])

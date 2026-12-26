@@ -396,14 +396,15 @@ function setUpLayers() {
     box.onchange = apply;
     if (box.checked) apply();
   }
-  const day = $("show-clock");
-  day.checked = remembered("clock");
-  day.onchange = () => { remember("clock", day.checked); globe.setSun(day.checked ? sun : null); };
-  if (day.checked) globe.setSun(sun);
-  const borders = $("show-borders");
-  borders.checked = remembered("borders");
-  borders.onchange = () => { remember("borders", borders.checked); globe.setBorders(borders.checked); };
-  if (borders.checked) globe.setBorders(true);
+  const option = (id, key, set) => {
+    const box = $(id);
+    box.checked = remembered(key);
+    box.onchange = () => { remember(key, box.checked); set(box.checked); };
+    if (box.checked) set(true);
+  };
+  option("show-clock", "clock", (on) => globe.setSun(on ? sun : null));
+  option("show-borders", "borders", (on) => globe.setBorders(on));
+  option("show-waterlines", "waterlines", (on) => globe.setWaterlines(on));
 }
 
 // Whether bodies of water have to be named. A game keeps the rules it started with.
