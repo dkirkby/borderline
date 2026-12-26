@@ -28,12 +28,22 @@ No install step is needed. To set up a particular round, add `?from=Chad&to=Mong
 
 ## Map layers
 
-The menu has two switches, both off at first and remembered on each device:
+The menu has three map switches, all off at first and remembered on each device:
 
 - **Satellite texture** shows NASA's Blue Marble imagery (July 2004) in place of the flat country colours.
 - **Terrain relief** shades mountains and valleys from NOAA's ETOPO 2022 elevation model, using the globe's own light.
 
-They work alone or together, and only on places you have visited. Only the tiles in view are downloaded.
+- **All borders** draws every country's outline in light gray, without names.
+
+Texture and relief work alone or together, and only on places you have visited. Only the tiles in view are downloaded.
+
+After a game, **Study the map** fills in and names every country.
+
+## Typing on a phone
+
+On touch screens a three-row letter pad replaces the phone's keyboard, which would hide half the globe. Spaces aren't
+needed. When at most three names start with the letters typed, they appear above the pad to tap. They come from the whole
+world, not just from legal moves, so they give no answers away. **Compact letter pad** in the menu turns it off.
 
 ## Code
 
@@ -42,6 +52,7 @@ They work alone or together, and only on places you have visited. Only the tiles
 | `web/js/rules.js` | Rules, route finding, choosing rounds. No page code |
 | `web/js/names.js` | Matches typed names: aliases, accents, small typos |
 | `web/js/globe.js` | three.js globe, general perspective view, versor drag, zoom, labels |
+| `web/js/pad.js` | Letter pad for phones |
 | `web/js/layers.js` | Streams and draws the texture and relief tiles |
 | `web/js/geometry.js` | Outlines and coasts to meshes on the sphere |
 | `web/js/main.js` | Connects the game to the page |

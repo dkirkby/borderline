@@ -42,6 +42,8 @@ body[data-screen="game"] #title-screen { display: none; }
   color: #fff; text-shadow: 0 0 2px #14222a, 0 0 3px #14222a, 0 0 5px #14222a, 0 0 8px #14222acc;
 }
 .label.place span { font-size: 14px; letter-spacing: .05em; }
+.label.place[data-style="study"] span { font-size: 13px; letter-spacing: .02em; }
+.label.quiet[data-style="study"] i { display: none; }
 .label.place[data-style="active"] span { font-size: 21px; font-weight: 600; letter-spacing: .03em; }
 .label.water span { font: italic 15px var(--sea-face); color: var(--sea); }
 .label.water[data-style="active"] span { font-size: 21px; }
@@ -127,15 +129,48 @@ button:disabled { opacity: .65; cursor: default; }
 #result h2 { font-size: 25px; line-height: 1.2; font-weight: 600; }
 #result p { margin-top: 4px; }
 #result-route { margin-top: 8px; font-size: 16px; }
+#study-bar { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-radius: 12px; background: var(--panel); box-shadow: 0 8px 28px #22343d2e; }
+#study-bar p { flex: 1; text-wrap: balance; }
+
+/* compact letter pad */
+#suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+#suggestions:empty { display: none; }
+#suggestions button { padding: 8px 14px; font-weight: 600; box-shadow: 0 2px 8px #22343d26; }
+#message:has(+ #suggestions:not(:empty)) { display: none; }
+#move-form.compact { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 10px; }
+.compact .ask, .compact .field { display: contents; }
+.compact .ask label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.compact .field input { grid-area: 1 / 1; padding: 7px 12px; cursor: default; }
+.compact .field input:focus { outline: none; }
+.compact .field button { display: none; }
+.compact .ask button { grid-area: 1 / 2; }
+.compact #hint-text { grid-column: 1 / -1; margin: 0 4px; }
+#pad { grid-column: 1 / -1; display: grid; gap: 6px; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+#pad div { display: flex; justify-content: center; gap: 5px; }
+.key { flex: 0 1 calc(10% - 4.5px); min-width: 0; height: 42px; padding: 0; font-size: 19px; border-radius: 7px; background: #eef2f3; touch-action: manipulation; }
+.key.wide { flex: 1 1 0; font-weight: 600; }
+.key:active { background: #c9d7dc; }
+.key.primary:active { background: #4b6673; }
+@media (max-height: 480px) { .key { height: 34px; } }
+
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 
 @media (max-width: 640px) {
   #move { left: var(--edge); right: var(--edge); width: auto; transform: none; bottom: max(14px, env(safe-area-inset-bottom)); }
-  #view-tools { bottom: auto; top: 50%; transform: translateY(-50%); }
+  #view-tools { bottom: calc(var(--panel-height, 50vh) + 10px); }
+  .actions button { padding-inline: 13px; }
   #status { gap: 8px; flex-wrap: wrap; }
   .goal { flex: 1; }
   .menu { order: 1; }
   .counts { order: 2; flex-basis: 100%; justify-content: space-between; }
   .counts { gap: 12px; padding: 6px 14px 7px; }
   #trail { font-size: 14px; max-height: 2.8em; }
+}
+/* Short phones: pinching zooms, so give the map the room. */
+@media (max-width: 640px) and (max-height: 620px) { #zoom-in, #zoom-out { display: none; } }
+/* A phone on its side: panel on the left, globe beside it. */
+@media (max-height: 480px) and (min-width: 641px) {
+  #move { left: var(--edge); transform: none; width: min(380px, 46vw); bottom: max(12px, env(safe-area-inset-bottom)); }
+  #status { top: 10px; }
+  #view-tools { bottom: max(12px, env(safe-area-inset-bottom)); }
 }

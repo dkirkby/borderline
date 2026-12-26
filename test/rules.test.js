@@ -219,3 +219,19 @@ test("hints prefer countries and fall back to water", () => {
   go(g, "Sea of Japan");
   assert.deepEqual(g.hint(), { name: "Russia", kind: "place" });
 });
+
+test("names work without spaces and complete from a few letters", () => {
+  for (const [typed, name] of [["southkorea", "South Korea"], ["trinidadandtobago", "Trinidad and Tobago"],
+    ["trinidadtobago", "Trinidad and Tobago"], ["stlucia", "Saint Lucia"], ["bayofbengal", "Bay of Bengal"]]) {
+    assert.equal(names.lookup(typed).match?.name, names.lookup(name).match.name, typed);
+  }
+  for (const name of [...Object.keys(atlas.places), ...Object.keys(atlas.waters)]) {
+    assert.equal(names.lookup(name.replace(/[^\p{L}]/gu, "")).match?.name, name);
+  }
+  assert.deepEqual(names.complete("and", ["place"]), ["Andorra"]);
+  assert.deepEqual(names.complete("stl", ["place"]), [names.lookup("St Lucia").match.name]);
+  assert.deepEqual(names.complete("c"), []);
+  assert.deepEqual(names.complete("s"), []);
+  assert.deepEqual(names.complete("adri", ["place"]), []);
+  assert.deepEqual(names.complete("adri"), ["Adriatic Sea"]);
+});

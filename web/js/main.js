@@ -1,12 +1,13 @@
 import { Atlas, Game, pickRound, the, MAX_CROSSING_KM } from "./rules.js";
 import { NameIndex } from "./names.js";
+import { Pad } from "./pad.js";
 import { Globe, START_HEIGHT } from "./globe.js";
 import { toVector, DEG } from "./geometry.js";
 
 const $ = (id) => document.getElementById(id);
 const screen = (name) => { document.body.dataset.screen = name; };
 const HINT_LETTER_MS = 5000; // time between letters of a hint
-let atlas, names, globe, game, hint, clock;
+let atlas, names, globe, game, hint, clock, pad;
 
 async function load() {
   const [world, shapes] = await Promise.all(["world", "shapes"].map(async (f) => {
@@ -23,6 +24,7 @@ async function load() {
   };
   addEventListener("resize", measurePanels);
   setUpLayers();
+  setUpPad();
   showTitle();
   $("play").disabled = false;
   $("play").textContent = "Start";
@@ -35,6 +37,10 @@ function measurePanels() {
   if (document.body.dataset.screen !== "game") return globe.setInsets(0, 0);
   const top = $("status").getBoundingClientRect().bottom;
   const bottom = innerHeight - $("move").getBoundingClientRect().top;
+  document.body.style.setProperty("--panel-height", `${bottom}px`);
+  if (matchMedia("(max-height: 480px) and (min-width: 641px)").matches) { // panel beside the globe: see style.css
+    return globe.setInsets(top, 0, $("move").getBoundingClientRect().right);
+  }
   globe.setInsets(top, bottom);
 }
 
@@ -57,16 +63,16 @@ function begin(round) {
   globe.spin(false);
   globe.clear();
   globe.showPlace(game.start, "active");
-  $("result").hidden = true;
+  $("result").hidden = $("study-bar").hidden = true;
   $("move-form").hidden = false;
-  $("where").value = "";
+  clearEntry();
   say(`Name a country that borders ${the(game.start)}` +
     (atlas.watersOf[game.start].length ? ", or a body of water on its coast." : "."));
   refresh();
   measurePanels();
   lookAtPlayer();
   startClock();
-  $("where").focus({ preventScroll: true });
+  focusEntry();
 }
 
 function startClock() {
@@ -108,6 +114,7 @@ function refresh() {
   $("prompt").textContent = game.sea
     ? `From ${the(game.sea)}, land in:`
     : `From ${the(game.at)}, go to:`;
+  $("where").placeholder = pad.on ? $("prompt").textContent : "";
 }
 
 function listRoute(ol, stops) {
@@ -144,7 +151,7 @@ function lookAtPlayer() {
 function giveHint() {
   if (hint || game?.status !== "playing") return;
   const move = game.hint();
-  $("where").focus({ preventScroll: true });
+  focusEntry();
   if (!move) return say("No hint for this one, sorry.");
   hint = { ...move, shown: 0 };
   $("hint").disabled = true;
@@ -218,7 +225,7 @@ function submit(event) {
   }
   if (result.km) notes.push(`Crossed ${result.km.toLocaleString("en")} km of water.`);
   say(notes.join(" "));
-  $("where").value = "";
+  clearEntry();
   refresh();
   if (game.status !== "playing") finish();
   measurePanels();
@@ -232,7 +239,61 @@ function listNames(list) {
 function retry(text, miss = false) {
   say(text, miss);
   measurePanels();
-  $("where").select();
+  $("suggestions").replaceChildren();
+  if (pad.on) pad.startOver(); else $("where").select();
+}
+
+// ---- typing
+
+function focusEntry() {
+  if (!pad.on) $("where").focus({ preventScroll: true });
+}
+
+function clearEntry() {
+  $("where").value = "";
+  suggest();
+}
+
+// Offer whole names to tap once a few letters narrow them down. At sea only land will do.
+function suggest() {
+  const found = pad.on && game ? names.complete($("where").value, game.sea ? ["place"] : undefined) : [];
+  $("suggestions").replaceChildren(...found.map((name) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = name;
+    b.onclick = () => { $("where").value = name; $("move-form").requestSubmit(); };
+    return b;
+  }));
+}
+
+function setUpPad() {
+  pad = new Pad($("pad"), $("where"), { onchange: suggest, submit: () => $("move-form").requestSubmit() });
+  const touch = navigator.maxTouchPoints > 0;
+  const phone = matchMedia("(pointer: coarse)").matches || (touch && innerWidth < 768);
+  const box = $("use-pad");
+  $("pad-choice").hidden = !touch;
+  box.checked = touch && remembered("pad", phone);
+  pad.set(box.checked);
+  box.onchange = () => {
+    remember("pad", box.checked);
+    pad.set(box.checked);
+    suggest();
+    if (game) refresh();
+    measurePanels();
+  };
+}
+
+// ---- studying the whole map after a game
+
+function setStudy(on) {
+  globe.study(on);
+  $("study-bar").hidden = !on;
+  $("result").hidden = on;
+  if (on) say("");
+  measurePanels();
+  const { at, radius } = atlas.places[game.at];
+  globe.flyTo(at, on ? Math.max(24, radius) : radius);
+  $(on ? "study-done" : "study").focus({ preventScroll: true });
 }
 
 function finish() {
@@ -262,7 +323,9 @@ function toggleMenu(open) {
 }
 
 // Texture and relief are off until chosen, then remembered on this device.
-const remembered = (key) => { try { return localStorage.getItem(key) === "on"; } catch { return false; } };
+const remembered = (key, usual = false) => {
+  try { return (localStorage.getItem(key) ?? (usual ? "on" : "off")) === "on"; } catch { return usual; }
+};
 const remember = (key, on) => { try { localStorage.setItem(key, on ? "on" : "off"); } catch { /* private window */ } };
 
 function setUpLayers() {
@@ -277,11 +340,17 @@ function setUpLayers() {
     box.onchange = apply;
     if (box.checked) apply();
   }
+  const borders = $("show-borders");
+  borders.checked = remembered("borders");
+  borders.onchange = () => { remember("borders", borders.checked); globe.setBorders(borders.checked); };
+  if (borders.checked) globe.setBorders(true);
 }
 
 $("play").onclick = () => begin(firstRound());
 $("next").onclick = () => begin(pickRound(atlas));
 $("again").onclick = $("restart").onclick = () => begin(game);
+$("study").onclick = () => setStudy(true);
+$("study-done").onclick = () => setStudy(false);
 $("quit").onclick = () => { toggleMenu(false); showTitle(); $("play").focus(); };
 $("move-form").onsubmit = submit;
 $("hint").onclick = giveHint;

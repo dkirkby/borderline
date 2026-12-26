@@ -13,6 +13,9 @@ export function normalize(text) {
     .trim();
 }
 
+// Letters only, so names can be typed without spaces.
+const joined = (text) => text.normalize("NFD").toLowerCase().replace(/ø/g, "o").replace(/ı/g, "i").replace(/[^a-z]/g, "");
+
 // Rough sound of a normalized name, so "Phillipines" and "Kirgistan" land on the right key.
 function sound(key) {
   return key
@@ -52,6 +55,7 @@ const NOT_SHORT = new Set(["north", "philippine", "solomon", "timor", "irish", "
 export class NameIndex {
   constructor(world) {
     this.keys = new Map(); // normalized spelling -> { name, kind, members? }
+    this.joined = new Map(); // the same without spaces, with and without "and" and "the"
     const add = (spelling, entry, optional = false) => {
       const key = normalize(spelling);
       const old = this.keys.get(key);
@@ -59,6 +63,7 @@ export class NameIndex {
         throw new Error(`"${spelling}" could mean ${old.name} or ${entry.name}`);
       }
       if (!old) this.keys.set(key, entry);
+      for (const j of [joined(key), joined(spelling)]) if (!this.joined.has(j)) this.joined.set(j, this.keys.get(key));
     };
     for (const [name, p] of Object.entries(world.places)) {
       for (const s of [name, ...p.aliases]) add(s, { name, kind: "place" });
@@ -82,12 +87,30 @@ export class NameIndex {
     this.sounds = [...this.keys].map(([key, entry]) => ({ key, heard: sound(key), entry }));
   }
 
+  // Names that begin with these letters, once there are few enough to show. They come from the
+  // whole world, never just from legal moves, so they save typing without giving answers away.
+  complete(text, kinds = ["place", "water", "group"], limit = 3) {
+    const typed = joined(text);
+    if (typed.length < 2) return [];
+    const starts = [typed];
+    if (typed.startsWith("st")) starts.push("saint" + typed.slice(2)); // "St Lucia"
+    if (typed.startsWith("the")) starts.push(typed.slice(3));
+    const found = new Set();
+    for (const [key, { name, kind }] of this.joined) {
+      if (!kinds.includes(kind) || !starts.some((s) => s && key.startsWith(s))) continue;
+      found.add(name);
+      if (found.size > limit) return [];
+    }
+    return [...found].sort();
+  }
+
   // -> { match: { name, kind, members? }, corrected? } | { choices: [name, ...] } | {}
   lookup(text) {
     const typed = normalize(text);
     if (!typed) return {};
     if (AMBIGUOUS[typed]) return { choices: AMBIGUOUS[typed] };
-    const exact = this.keys.get(typed);
+    const run = joined(text);
+    const exact = this.keys.get(typed) ?? this.joined.get(run) ?? this.joined.get(run.replace(/^st/, "saint")); // "stlucia"
     if (exact) return { match: exact };
 
     const allowed = tolerance(typed.length);

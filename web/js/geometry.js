@@ -62,6 +62,25 @@ export function fillGeometry(polygons) {
   return g;
 }
 
+// Every place in one mesh, coloured per vertex. entries: [[polygons, [r, g, b]], ...]
+export function atlasGeometry(entries) {
+  const positions = [], colors = [], index = [], tiles = new Set();
+  for (const [polygons, rgb] of entries) {
+    const g = fillGeometry(polygons);
+    const base = positions.length / 3;
+    for (const v of g.attributes.position.array) positions.push(v);
+    for (let i = positions.length / 3 - base; i > 0; i--) colors.push(...rgb);
+    for (const i of g.index.array) index.push(base + i);
+    for (const t of g.userData.tiles) tiles.add(t);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  g.setAttribute("ink", new THREE.Float32BufferAttribute(colors, 3));
+  g.setIndex(index);
+  g.userData.tiles = tiles;
+  return g;
+}
+
 export function outlineGeometry(polygons) {
   const from = [], to = [];
   for (const ring of polygons.flat()) {

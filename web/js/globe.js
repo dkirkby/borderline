@@ -3,7 +3,7 @@
 // plus a viewing height, so tilt or a texture map can be added without changing callers.
 import * as THREE from "three";
 import { Layers } from "./layers.js";
-import { fillGeometry, outlineGeometry, waterGeometry, toVector, DEG } from "./geometry.js";
+import { fillGeometry, atlasGeometry, outlineGeometry, waterGeometry, toVector, DEG } from "./geometry.js";
 
 THREE.ColorManagement.enabled = false; // colours below are plain sRGB
 
@@ -31,7 +31,7 @@ const BASE = {
   fragmentShader: SHADING + /* glsl */ `
     varying vec2 ndc;
     uniform vec2 halfSize;    // tangent of the half field of view, per axis
-    uniform float lift;       // how far above mid-screen the view centre sits
+    uniform vec2 offset;      // where the view centre sits, from mid-screen
     uniform mat3 toEarth;
     uniform vec3 plaster;
     uniform vec3 ink;
@@ -40,7 +40,7 @@ const BASE = {
       return 1.0 - smoothstep(0.5, 1.5, d);
     }
     void main() {
-      vec3 ray = normalize(vec3((ndc - vec2(0.0, lift)) * halfSize, -1.0));
+      vec3 ray = normalize(vec3((ndc - offset) * halfSize, -1.0));
       float b = camera * ray.z;               // ray from (0, 0, camera)
       float miss = sqrt(max(camera * camera - b * b, 0.0)); // closest approach to the centre
       float soft = fwidth(miss);
@@ -77,6 +77,14 @@ const FILL = {
       gl_FragColor = vec4(light(color, n), opacity);
     }`,
 };
+
+// Every country at once, for studying the map
+const ATLAS = {
+  vertexShader: `attribute vec3 ink; varying vec3 vInk;` + SURFACE_VERTEX.replace("gl_Position", "vInk = ink; gl_Position"),
+  fragmentShader: FILL.fragmentShader.replace("uniform vec3 color;", "varying vec3 vInk;").replace("light(color", "light(vInk"),
+};
+// Mark where countries are, so texture and relief are drawn only there.
+const MARK = { stencilWrite: true, stencilRef: 1, stencilZPass: THREE.ReplaceStencilOp };
 
 const WATER = {
   vertexShader: `attribute float near; varying float vNear;` + SURFACE_VERTEX.replace("gl_Position", "vNear = near; gl_Position"),
@@ -126,11 +134,13 @@ export class Globe {
     this.earth = new THREE.Group();
     this.scene.add(this.earth);
     this.height = START_HEIGHT;
-    this.insets = [0, 0]; // pixels covered by panels at the top and bottom
+    this.insets = [0, 0, 0]; // pixels covered by panels at the top, bottom and left
     this.lift = 0;        // view centre above mid-screen, as a fraction of half the height
+    this.slide = 0;       // and to the right of it, as a fraction of half the width
     this.shared = { camera: { value: 1 }, pixels: { value: new THREE.Vector2(1, 1) } };
     this.places = new Map(); // name -> { fill, line, label }
     this.waters = new Map(); // name -> { mesh, label, from: [place] }
+    this.names = [];         // labels for unvisited places while studying: { label, radius }
     this.fades = new Set();
     this.layers = new Layers(this.shared, SHADING, () => this.invalidate());
     this.earth.add(this.layers.group);
@@ -138,7 +148,7 @@ export class Globe {
     this.onview = () => {};
 
     this.base = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.#material(BASE, {
-      halfSize: { value: new THREE.Vector2() }, lift: { value: 0 }, toEarth: { value: new THREE.Matrix3() },
+      halfSize: { value: new THREE.Vector2() }, offset: { value: new THREE.Vector2() }, toEarth: { value: new THREE.Matrix3() },
       plaster: { value: new THREE.Color("#f3f3f0") }, ink: { value: new THREE.Color("#31505f") },
     }));
     this.base.frustumCulled = false;
@@ -153,6 +163,7 @@ export class Globe {
   // ---- what is on the globe
 
   clear() {
+    this.study(false);
     for (const { fill, line, core, label, filled } of this.places.values()) {
       if (filled) this.layers.remove(fill.geometry.userData.tiles);
       for (const m of [fill, line, core]) this.#drop(m);
@@ -173,8 +184,7 @@ export class Globe {
       const fill = new THREE.Mesh(fillGeometry(rings), this.#material(FILL, {
         color: { value: new THREE.Color() }, opacity: { value: 0 },
       }));
-      // Mark where countries are, so texture and relief are drawn only there.
-      Object.assign(fill.material, { stencilWrite: true, stencilRef: 1, stencilZPass: THREE.ReplaceStencilOp });
+      Object.assign(fill.material, MARK);
       const line = new THREE.Mesh(outlineGeometry(rings), this.#material(LINE, {
         color: { value: new THREE.Color("#22343d") }, opacity: { value: 0 }, width: { value: 1 }, pixels: this.shared.pixels,
       }));
@@ -208,7 +218,73 @@ export class Globe {
   async setLayer(name, on) {
     const ok = await this.layers.set(name, on);
     this.labelLayer.dataset.texture = this.layers.layers.texture.on;
+    this.#drawBorders();
     return ok;
+  }
+
+  // All borders in light gray, with no names.
+  setBorders(on) {
+    this.bordersOn = on;
+    this.#drawBorders();
+  }
+
+  // Fill in and name every country, or go back to showing only visited ones.
+  study(on) {
+    if (on === !!this.studying) return;
+    this.studying = on;
+    if (on && !this.atlas) {
+      const paper = new THREE.Color("#f3f3f0");
+      const entries = Object.entries(this.world.places).map(([name, p]) =>
+        [this.shapes.outlines[name], new THREE.Color(INK[p.color]).lerp(paper, 0.55).toArray()]);
+      this.atlas = new THREE.Mesh(atlasGeometry(entries), this.#material(ATLAS, { opacity: { value: 1 } }));
+      Object.assign(this.atlas.material, MARK);
+      this.atlas.renderOrder = 1.4; // under the visited places
+      this.atlas.frustumCulled = false;
+      this.earth.add(this.atlas);
+    }
+    if (this.atlas) {
+      this.atlas.visible = on;
+      this.layers[on ? "add" : "remove"](this.atlas.geometry.userData.tiles);
+    }
+    for (const { label } of this.names) label.remove();
+    this.names = !on ? [] : Object.entries(this.world.places)
+      .filter(([name]) => !this.places.has(name))
+      .map(([name, p]) => {
+        const label = this.#label(name, "place", p.label);
+        label.el.dataset.style = "study";
+        label.order = p.radius - 1000; // after the route, biggest first
+        return { label, radius: p.radius };
+      });
+    this.#drawBorders();
+  }
+
+  #drawBorders() {
+    const show = this.studying || this.bordersOn;
+    if (show && !this.borders) {
+      const all = outlineGeometry(Object.values(this.shapes.outlines).flat());
+      const line = () => {
+        const mesh = new THREE.Mesh(all, this.#material(LINE, {
+          color: { value: new THREE.Color() }, opacity: { value: 1 }, width: { value: 1 }, pixels: this.shared.pixels,
+        }));
+        mesh.frustumCulled = false;
+        this.earth.add(mesh);
+        return mesh;
+      };
+      this.borders = { line: line(), core: line() };
+      this.borders.core.material.uniforms.color.value.set("#fbf7e6");
+      this.borders.core.material.uniforms.width.value = 0.7;
+    }
+    if (this.borders) {
+      const { line, core } = this.borders;
+      const textured = !!this.studying && this.layers.layers.texture.on;
+      line.visible = !!show;
+      core.visible = textured;
+      line.material.uniforms.color.value.set(this.studying ? "#22343d" : "#a9b3b7");
+      line.material.uniforms.width.value = textured ? 1.9 : this.studying ? 0.8 : 1;
+      line.renderOrder = this.studying ? 2.8 : 1.5; // over the texture while studying, else under visited places
+      core.renderOrder = 2.9;
+    }
+    this.invalidate();
   }
 
   hide(name) {
@@ -302,9 +378,9 @@ export class Globe {
     this.invalidate();
   }
 
-  // Tell the globe how much of the top and bottom is covered, so it can centre in what is left.
-  setInsets(top, bottom) {
-    this.insets = [top, bottom];
+  // Tell the globe how much of each side is covered, so it can centre in what is left.
+  setInsets(top, bottom, left = 0) {
+    this.insets = [top, bottom, left];
     this.invalidate();
   }
 
@@ -312,7 +388,8 @@ export class Globe {
   heightFor(radius) {
     const r = Math.min(60, Math.max(1, radius)) * DEG;
     const open = Math.max(0.3, 1 - (this.insets[0] + this.insets[1]) / this.size[1]);
-    const room = 0.74 * Math.min(this.half[0], this.half[1] * open);
+    const across = 1 - this.insets[2] / this.size[0];
+    const room = 0.74 * Math.min(this.half[0] * across, this.half[1] * open);
     return clampHeight(Math.cos(r) + Math.sin(r) / room - 1);
   }
 
@@ -403,8 +480,10 @@ export class Globe {
       this.earth.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), dt * 6e-5));
     }
     const lift = (this.insets[1] - this.insets[0]) / this.size[1];
-    const settling = Math.abs(lift - this.lift) > 5e-4 && !this.reduceMotion.matches;
+    const slide = this.insets[2] / this.size[0];
+    const settling = Math.max(Math.abs(lift - this.lift), Math.abs(slide - this.slide)) > 5e-4 && !this.reduceMotion.matches;
     this.lift = settling ? this.lift + (lift - this.lift) * 0.12 : lift;
+    this.slide = settling ? this.slide + (slide - this.slide) * 0.12 : slide;
     for (const mesh of this.fades) {
       const t = Math.min(1, (now - mesh.fadeStart) / 700);
       mesh.material.uniforms.opacity.value = t;
@@ -426,13 +505,13 @@ export class Globe {
     const d = this.distance, near = Math.max(1e-4, this.height * 0.5);
     this.camera.position.set(0, 0, d);
     this.camera.projectionMatrix.makePerspective(
-      -this.half[0] * near, this.half[0] * near, (1 - this.lift) * this.half[1] * near, (-1 - this.lift) * this.half[1] * near, near, d + 2);
+      (-1 - this.slide) * this.half[0] * near, (1 - this.slide) * this.half[0] * near, (1 - this.lift) * this.half[1] * near, (-1 - this.lift) * this.half[1] * near, near, d + 2);
     this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
     this.shared.camera.value = d;
     this.shared.pixels.value.set(this.size[0] / 2, this.size[1] / 2);
     const u = this.base.material.uniforms;
     u.halfSize.value.set(...this.half);
-    u.lift.value = this.lift;
+    u.offset.value.set(this.slide, this.lift);
     u.toEarth.value.setFromMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(this.earth.quaternion.clone().invert()));
     this.scene.updateMatrixWorld();
     this.layers.update(this.camera, this.earth, d, this.size[1] / 2 / this.half[1] * this.renderer.getPixelRatio());
@@ -447,7 +526,7 @@ export class Globe {
     const p = v.clone().applyQuaternion(this.earth.quaternion);
     if (p.z * this.distance < 1.0005) return null;
     const depth = this.distance - p.z;
-    return [(p.x / depth / this.half[0] + 1) * this.size[0] / 2, (1 - this.lift - p.y / depth / this.half[1]) * this.size[1] / 2];
+    return [(p.x / depth / this.half[0] + 1 + this.slide) * this.size[0] / 2, (1 - this.lift - p.y / depth / this.half[1]) * this.size[1] / 2];
   }
 
   #placeLabels() {
@@ -456,20 +535,26 @@ export class Globe {
     const items = [
       ...[...this.places.values()].map((p) => ({ ...p.label, px: p.radius * DEG * pxPerRadian })),
       ...[...this.waters.values()].map((w) => ({ ...w.label, px: Infinity })),
+      ...this.names.map((n) => ({ ...n.label, px: n.radius * DEG * pxPerRadian })),
     ].sort((a, b) => b.order - a.order); // newest first, so the active one always wins
     for (const { el, text, at, px } of items) {
       const xy = this.project(at);
-      const active = el.dataset.style === "active" || el.dataset.style === "hint";
+      const style = el.dataset.style;
+      const active = style === "active" || style === "hint";
       const tiny = px < 9;
       el.hidden = !xy;
       if (!xy) continue;
       el.classList.toggle("tiny", tiny);
-      const w = text.offsetWidth, h = text.offsetHeight;
+      // Measuring forces a layout, so do it only when the text or its style has changed.
+      const key = `${style} ${text.textContent}`;
+      if (text.measured?.key !== key) text.measured = { key, w: text.offsetWidth, h: text.offsetHeight };
+      const { w, h } = text.measured;
       const top = tiny ? xy[1] + 8 : xy[1] - h / 2;
       const box = [xy[0] - w / 2 - 3, top, xy[0] + w / 2 + 3, top + h];
       const clash = taken.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1]);
       const cramped = !tiny && px < w * 0.3;
-      const show = active || (!clash && !cramped);
+      const minor = style === "study" && px < 2.5; // specks wait until you zoom in
+      const show = active || (!clash && !cramped && !minor);
       el.classList.toggle("quiet", !show);
       if (show) taken.push(box);
       el.style.transform = `translate(${xy[0].toFixed(1)}px, ${xy[1].toFixed(1)}px)`;
@@ -483,7 +568,7 @@ export class Globe {
   #under(x, y) {
     const [w, h] = this.size;
     const d = this.distance;
-    const ray = new THREE.Vector3((2 * x / w - 1) * this.half[0], (1 - 2 * y / h - this.lift) * this.half[1], -1).normalize();
+    const ray = new THREE.Vector3((2 * x / w - 1 - this.slide) * this.half[0], (1 - 2 * y / h - this.lift) * this.half[1], -1).normalize();
     const b = d * ray.z;
     const c = b * b - d * d + 1;
     const s = -b - (c > 0 ? Math.sqrt(c) : 0);
