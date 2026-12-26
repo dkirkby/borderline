@@ -59,6 +59,14 @@ def build_places():
     assert len(crimea) == 1 and crimea[0].area < 5, "Crimea is not a separate polygon"
     geo["Russia"] = MultiPolygon([p for p in polys(geo["Russia"]) if p is not crimea[0]])
     geo["Ukraine"] = unary_union([geo["Ukraine"], crimea[0]])
+
+    # Western Sahara: Natural Earth gives Morocco everything it controls. Follow the territory's own northern border
+    # instead, a line due west to the sea from the corner that Algeria, Morocco and Western Sahara share.
+    corner = shapely.get_coordinates(shapely.intersection_all([geo[n] for n in ("Algeria", "Morocco", "Western Sahara")]))
+    assert len(corner) == 1 and 27.6 < corner[0][1] < 27.7, "Algeria, Morocco and Western Sahara do not meet at one point"
+    south = shapely.intersection(geo["Morocco"], shapely.box(-180, -90, 180, corner[0][1]))
+    geo["Western Sahara"] = unary_union([geo["Western Sahara"], south])
+    geo["Morocco"] = shapely.difference(geo["Morocco"], south)
     geo = {n: MultiPolygon(polys(g)) for n, g in geo.items()}
     return dict(sorted(geo.items())), info
 

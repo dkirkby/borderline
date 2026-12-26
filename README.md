@@ -68,8 +68,9 @@ world, not just from legal moves, so they give no answers away. **Compact letter
 It needs `ne_10m_admin_0_map_units.geojson` and `ne_10m_geography_marine_polys.geojson` from
 <https://github.com/nvkelso/natural-earth-vector> in `data/raw/`.
 
-Which places are separate, merged or left out is decided in `tools/places.py`. Water names, aliases and which waters
-count as part of a bigger one (for messages only) are in `tools/waters.py`.
+Which places are separate, merged or left out is decided in `tools/places.py`. Natural Earth draws Crimea and Western
+Sahara by who controls them, so `build_places()` in `tools/build_data.py` redraws those two. Water names, aliases and
+which waters count as part of a bigger one (for messages only) are in `tools/waters.py`.
 
 ### Texture and relief tiles
 

@@ -165,6 +165,21 @@ test("disputed places", () => {
   assert.ok(world.places.Somalia.borders.includes("Djibouti"));
 });
 
+test("Western Sahara is the whole territory, up to its border near 27.67 N", () => {
+  const { outlines } = JSON.parse(readFileSync(new URL("../web/data/shapes.json", import.meta.url)));
+  const latitudes = (name) => outlines[name].flatMap(([ring]) => {
+    let lat = 0;
+    return ring.filter((_, i) => i % 2).map((step) => (lat += step) / 1e4);
+  });
+  assert.ok(Math.min(...latitudes("Morocco")) > 27.6);
+  assert.deepEqual(world.places["Western Sahara"].borders, ["Algeria", "Mauritania", "Morocco"]);
+  assert.deepEqual(world.places.Morocco.borders, ["Algeria", "Spain", "Western Sahara"]);
+  // Its coast faces the Canary Islands, and Morocco no longer reaches Senegal.
+  const { km } = world.waters["North Atlantic Ocean"];
+  assert.ok(km["Western Sahara"].Spain < 150);
+  assert.ok(km.Morocco.Senegal > 1300);
+});
+
 test("waters are split as Natural Earth splits them", () => {
   assert.equal(go(new Game(atlas, "Croatia", "Egypt"), "Adriatic").ok, true);
   const vague = go(new Game(atlas, "Croatia", "Egypt"), "Mediterranean");
