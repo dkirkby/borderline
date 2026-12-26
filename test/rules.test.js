@@ -1,0 +1,221 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { Atlas, Game, pickRound, the } from "../web/js/rules.js";
+import { NameIndex, normalize } from "../web/js/names.js";
+
+const world = JSON.parse(readFileSync(new URL("../web/data/world.json", import.meta.url)));
+const atlas = new Atlas(world);
+const names = new NameIndex(world);
+const go = (game, text) => game.move(game.resolve(names.lookup(text).match).entry);
+
+test("borders and distances are symmetric", () => {
+  for (const [a, p] of Object.entries(world.places)) {
+    for (const b of p.borders) assert.ok(world.places[b].borders.includes(a), `${a}-${b}`);
+  }
+  for (const w of Object.values(world.waters)) {
+    for (const [a, row] of Object.entries(w.km)) for (const b in row) assert.equal(row[b], w.km[b][a]);
+  }
+});
+
+test("known neighbours", () => {
+  const n = (c) => world.places[c].borders.length;
+  assert.deepEqual([n("China"), n("Russia"), n("Brazil"), n("Germany"), n("DR Congo"), n("France")], [16, 14, 10, 9, 9, 8]);
+  assert.ok(world.places["French Guiana"].borders.includes("Brazil"));
+  assert.ok(!world.places.France.borders.includes("Brazil"));
+  assert.ok(world.places.Botswana.borders.includes("Zambia"));
+  assert.ok(!world.places.Namibia.borders.includes("Zimbabwe"));
+});
+
+test("known crossings", () => {
+  const km = (w, a, b) => world.waters[w].km[a]?.[b];
+  const near = (x, want, tol) => assert.ok(Math.abs(x - want) <= tol, `${x} vs ${want}`);
+  near(km("English Channel", "France", "United Kingdom"), 33, 2);
+  near(km("Tasman Sea", "Australia", "New Zealand"), 1248, 5);
+  near(km("Mozambique Channel", "Madagascar", "Mozambique"), 415, 15);
+  assert.ok(km("North Atlantic Ocean", "Brazil", "Senegal") > 1000);
+});
+
+test("landlocked countries touch only the Caspian, if any water", () => {
+  for (const c of ["Bolivia", "Chad", "Mongolia", "Austria", "Moldova", "Serbia", "Paraguay", "Laos", "Uganda"]) {
+    assert.deepEqual(atlas.watersOf[c], [], c);
+  }
+  assert.deepEqual(atlas.watersOf.Kazakhstan, ["Caspian Sea"]);
+});
+
+test("moving by land, by sea, and being refused", () => {
+  const g = new Game(atlas, "France", "Tunisia");
+  assert.equal(go(g, "Poland").counted, true);
+  assert.equal(g.misses, 1);
+  assert.equal(g.steps, 0);
+  assert.equal(go(g, "italy").ok, true);
+  assert.equal(go(g, "mediterranean").ok, true);
+  assert.equal(g.sea, "Mediterranean Sea");
+  const twice = go(g, "Adriatic Sea");
+  assert.equal(twice.ok, false);
+  assert.equal(twice.counted, false);
+  assert.match(go(g, "Portugal").text, /no coast/);
+  const landed = go(g, "Tunisia");
+  assert.ok(landed.ok && landed.km < 200);
+  assert.equal(g.steps, 3);
+  assert.equal(g.misses, 2);
+  assert.equal(g.backtracks, 0);
+  assert.equal(g.status, "won");
+});
+
+test("backtracking is allowed, costs a step, and is counted", () => {
+  const g = new Game(atlas, "Italy", "Lesotho");
+  go(g, "Vatican City");
+  assert.equal(g.status, "playing");
+  assert.deepEqual(go(g, "Italy"), { ok: true, back: true });
+  assert.deepEqual([g.steps, g.backtracks, g.misses], [2, 1, 0]);
+  go(g, "Adriatic Sea");
+  assert.ok(go(g, "Italy").back); // straight back to the coast just left
+  assert.ok(go(g, "Adriatic Sea").back);
+  assert.deepEqual([g.steps, g.backtracks], [5, 3]);
+});
+
+test("water crossings are limited", () => {
+  const g = new Game(atlas, "Brazil", "Senegal");
+  go(g, "North Atlantic");
+  const r = go(g, "Senegal");
+  assert.equal(r.ok, false);
+  assert.match(r.text, /Too far/);
+});
+
+test("routes returned are legal and as short as promised", () => {
+  let seed = 7;
+  const random = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
+  let slowest = 0;
+  for (let i = 0; i < 150; i++) {
+    const { start, target } = pickRound(atlas, { random });
+    const g = new Game(atlas, start, target);
+    const best = g.best;
+    for (const step of best) {
+      const t = performance.now();
+      const r = g.move({ name: step, kind: step in world.places ? "place" : "water" });
+      slowest = Math.max(slowest, performance.now() - t);
+      assert.ok(r.ok, `${start}->${target} at ${step}: ${r.text}`);
+    }
+    assert.equal(g.status, "won");
+    assert.equal(g.steps, best.length);
+  }
+  assert.ok(slowest < 250, `slowest move took ${slowest} ms`);
+});
+
+test("hints still arrive after wandering at random", () => {
+  let seed = 5;
+  const random = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
+  for (let i = 0; i < 40; i++) {
+    const { start, target } = pickRound(atlas, { random });
+    const g = new Game(atlas, start, target);
+    for (let k = 0; k < 12 && g.status === "playing"; k++) {
+      const next = g.sea ? [...atlas.landings[g.sea][g.at], g.at] : [...atlas.places[g.at].borders, ...atlas.watersOf[g.at]];
+      const name = next[Math.floor(random() * next.length)];
+      assert.ok(g.move({ name, kind: name in world.places ? "place" : "water" }).ok);
+    }
+    for (let k = 0; g.status === "playing"; k++) {
+      assert.ok(k < 60, `${start}->${target} went round in circles`);
+      assert.ok(g.move(g.hint()).ok);
+    }
+  }
+});
+
+test("spelling mistakes are corrected", () => {
+  const cases = {
+    Phillipines: "Philippines", Kirgistan: "Kyrgyzstan", Morroco: "Morocco", Columbia: "Colombia", Equador: "Ecuador",
+    Lichtenstien: "Liechtenstein", Azerbijan: "Azerbaijan", Switserland: "Switzerland", Turkeministan: "Turkmenistan",
+    Kwatar: "Qatar", Mauretania: "Mauritania", "Papau New Ginea": "Papua New Guinea", "Bosnia Herzegovena": "Bosnia and Herzegovina",
+    Madagasgar: "Madagascar", Zimbabwee: "Zimbabwe", Ethopia: "Ethiopia", Venezula: "Venezuela", Urugay: "Uruguay",
+    "Medeteranian Sea": "Mediterranean Sea", Adriadic: "Adriatic Sea", "Agean Sea": "Aegean Sea", "Carribean": "Caribbean Sea",
+    "Bay of Bengle": "Bay of Bengal", "Straight of Gibralter": "Strait of Gibraltar", "Bengal Bay": "Bay of Bengal",
+  };
+  for (const [typed, want] of Object.entries(cases)) {
+    const r = names.lookup(typed);
+    assert.equal(r.match?.name, want, `${typed} -> ${JSON.stringify(r)}`);
+  }
+  assert.equal(names.lookup("Kirgistan").corrected, true);
+  assert.equal(names.lookup("USA").corrected, undefined);
+  for (const nonsense of ["narnia", "wakanda", "banana", "xyzzy", "hello"]) assert.equal(names.lookup(nonsense).match, undefined, nonsense);
+  // every proper name must match itself exactly
+  for (const n of [...Object.keys(world.places), ...Object.keys(world.waters)]) assert.equal(names.lookup(n).match.name, n);
+});
+
+test("name matching", () => {
+  const m = (s) => names.lookup(s).match?.name;
+  assert.equal(m("USA"), "United States");
+  assert.equal(m("the netherlands"), "Netherlands");
+  assert.equal(m("cote d'ivoire"), "Ivory Coast");
+  assert.equal(m("St. Lucia"), "Saint Lucia");
+  assert.equal(m("Kazakstan"), "Kazakhstan");
+  assert.equal(m("Astralia"), "Australia");
+  assert.equal(m("Khazakstan"), "Kazakhstan");
+  assert.equal(m("bass strait"), "Bass Strait");
+  assert.equal(m("narnia"), undefined);
+  assert.deepEqual(names.lookup("congo").choices, ["DR Congo", "Republic of the Congo"]);
+  assert.deepEqual(names.lookup("Nigera").choices.sort(), ["Niger", "Nigeria"]);
+  assert.equal(normalize("  São  Tomé & Príncipe "), "sao tome principe");
+  assert.equal(the("Gulf of Oman"), "the Gulf of Oman");
+  assert.equal(the("Chad"), "Chad");
+});
+
+test("disputed places", () => {
+  for (const c of ["Kosovo", "Taiwan", "Palestine", "Western Sahara"]) assert.ok(world.places[c].target, c);
+  for (const c of ["Northern Cyprus", "Somaliland", "Crimea", "Golan Heights"]) assert.ok(!(c in world.places), c);
+  assert.ok(world.places.Somalia.borders.includes("Djibouti"));
+});
+
+test("waters are split as Natural Earth splits them", () => {
+  assert.equal(go(new Game(atlas, "Croatia", "Egypt"), "Adriatic").ok, true);
+  const vague = go(new Game(atlas, "Croatia", "Egypt"), "Mediterranean");
+  assert.deepEqual([vague.ok, vague.counted], [false, false]);
+  assert.match(vague.text, /smaller waters/);
+  assert.equal(go(new Game(atlas, "Spain", "Egypt"), "Adriatic Sea").counted, true);
+  assert.equal(go(new Game(atlas, "India", "Egypt"), "Indian Ocean").counted, false);
+  assert.equal(go(new Game(atlas, "Mongolia", "Egypt"), "Indian Ocean").counted, true);
+});
+
+test("a name for several waters picks the one on this coast", () => {
+  const pick = (from, text) => new Game(atlas, from, "Egypt").resolve(names.lookup(text).match);
+  assert.equal(pick("Portugal", "Atlantic").entry.name, "North Atlantic Ocean");
+  assert.equal(pick("Namibia", "the Atlantic Ocean").entry.name, "South Atlantic Ocean");
+  assert.deepEqual(pick("Brazil", "Atlantic").choices, ["North Atlantic Ocean", "South Atlantic Ocean"]);
+  const g = new Game(atlas, "Nigeria", "Egypt");
+  assert.equal(g.move(g.resolve(names.lookup("Atlantic").match).entry).counted, false);
+});
+
+test("New Zealand is reachable", () => {
+  const g = new Game(atlas, "Indonesia", "New Zealand");
+  assert.ok(g.best);
+});
+
+test("hints are legal and always arrive", () => {
+  let seed = 11;
+  const random = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
+  let slowest = 0;
+  for (let i = 0; i < 80; i++) {
+    const { start, target } = pickRound(atlas, { random });
+    const g = new Game(atlas, start, target);
+    while (g.status === "playing") {
+      const t = performance.now();
+      const h = g.hint();
+      slowest = Math.max(slowest, performance.now() - t);
+      assert.ok(h, `${start}->${target} no hint at ${g.at}`);
+      assert.ok(g.move(h).ok);
+      assert.ok(g.steps < 60);
+    }
+    assert.equal(g.status, "won");
+  }
+  assert.ok(slowest < 1000, `slowest hint took ${slowest} ms`);
+});
+
+test("hints prefer countries and fall back to water", () => {
+  assert.equal(new Game(atlas, "France", "Hungary").hint().kind, "place");
+  const boxedIn = new Game(atlas, "Italy", "Lesotho");
+  go(boxedIn, "Vatican City");
+  assert.deepEqual(boxedIn.hint(), { name: "Italy", kind: "place" });
+  assert.deepEqual(new Game(atlas, "Japan", "Mongolia").hint(), { name: "Sea of Japan", kind: "water" });
+  const g = new Game(atlas, "Japan", "Mongolia");
+  go(g, "Sea of Japan");
+  assert.deepEqual(g.hint(), { name: "Russia", kind: "place" });
+});

@@ -1,0 +1,87 @@
+# Borderline
+
+**Play it at <https://dkirkby.github.io/borderline/>**
+
+Get from one country to another by naming neighbours and seas, on a globe that only shows where you have been.
+
+## Run it locally
+
+    npm start        # then open http://localhost:8137
+
+No install step is needed. To set up a particular round, add `?from=Chad&to=Mongolia` to the address.
+
+## Rules
+
+- From land, name a country that shares a land border, or a body of water on your coast.
+- From water, the next move must be land, at most 1,300 km from the coast you left (shortest distance between the
+  two coasts on that water, on a spherical earth). Change `MAX_CROSSING_KM` in `web/js/rules.js` to adjust it.
+- Waters are split exactly as Natural Earth splits them, so Croatia is on the Adriatic Sea and not the Mediterranean.
+  If you name the bigger water, the game says so without counting a miss. "Atlantic" and "Pacific" pick the north or
+  south half on your coast.
+- Entering water is one step and landing is another.
+- Going back to a country or water you have already visited is allowed. It costs a step and adds a backtrack.
+- **Hint** outlines a good next move and spells out its name, one letter every 5 seconds (`HINT_LETTER_MS` in
+  `web/js/main.js`). It picks a country if one lies on a route within 2 steps of the shortest, otherwise a body of water.
+  If only visited places lead on, it points back to one of them.
+- Naming a real place you can't go to is a miss. Unrecognised or ambiguous names cost nothing.
+- Spelling mistakes are corrected, and the correction is shown.
+
+## Map layers
+
+The menu has two switches, both off at first and remembered on each device:
+
+- **Satellite texture** shows NASA's Blue Marble imagery (July 2004) in place of the flat country colours.
+- **Terrain relief** shades mountains and valleys from NOAA's ETOPO 2022 elevation model, using the globe's own light.
+
+They work alone or together, and only on places you have visited. Only the tiles in view are downloaded.
+
+## Code
+
+| File | What it does |
+|---|---|
+| `web/js/rules.js` | Rules, route finding, choosing rounds. No page code |
+| `web/js/names.js` | Matches typed names: aliases, accents, small typos |
+| `web/js/globe.js` | three.js globe, general perspective view, versor drag, zoom, labels |
+| `web/js/layers.js` | Streams and draws the texture and relief tiles |
+| `web/js/geometry.js` | Outlines and coasts to meshes on the sphere |
+| `web/js/main.js` | Connects the game to the page |
+| `test/rules.test.js` | `npm test` |
+
+## Map data
+
+`web/data/` is built from Natural Earth 1:10m (public domain) by `tools/build_data.py`, which takes about two minutes:
+
+    uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python shapely==2.2.0 numpy
+    .venv/bin/python tools/build_data.py
+
+It needs `ne_10m_admin_0_map_units.geojson` and `ne_10m_geography_marine_polys.geojson` from
+<https://github.com/nvkelso/natural-earth-vector> in `data/raw/`.
+
+Which places are separate, merged or left out is decided in `tools/places.py`. Water names, aliases and which waters
+count as part of a bigger one (for messages only) are in `tools/waters.py`.
+
+### Texture and relief tiles
+
+`web/tiles/` holds six zoom levels of 675-pixel WebP tiles, 483 MB in all, with no file over 400 kB. The finest level
+keeps the full detail of both sources, 240 pixels per degree (about 460 m). To rebuild:
+
+    tools/download_layers.sh        # 5.4 GB into data/raw/
+    uv pip install --python .venv/bin/python rasterio==1.5.2 pillow==13.0.0
+    .venv/bin/python tools/build_tiles.py
+
+The build takes about five minutes and needs about 45 GB of free disk for working files in `data/raw/work/`, which can be
+deleted afterwards.
+
+## Publishing
+
+Every push to `main` runs the tests and publishes `web/` to GitHub Pages (`.github/workflows/pages.yml`).
+
+## License and credits
+
+The code is under the [MIT License](LICENSE). It includes [three.js](https://threejs.org), also MIT
+(`web/vendor/LICENSE`). The map data keeps its own terms:
+
+- Borders, coasts and seas: [Natural Earth](https://www.naturalearthdata.com), public domain
+- Imagery: [Blue Marble Next Generation](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/),
+  NASA Earth Observatory
+- Elevation: [ETOPO 2022](https://doi.org/10.25921/fd45-gt74), NOAA National Centers for Environmental Information
