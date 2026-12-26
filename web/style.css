@@ -41,11 +41,13 @@ body[data-screen="game"] #title-screen { display: none; }
 #labels[data-texture="true"] .label.place:not([data-style="hint"]) span {
   color: #fff; text-shadow: 0 0 2px #14222a, 0 0 3px #14222a, 0 0 5px #14222a, 0 0 8px #14222acc;
 }
+.label.night span { color: #fff; text-shadow: 0 0 2px #14222a, 0 0 3px #14222a, 0 0 5px #14222a, 0 0 8px #14222acc; }
 .label.place span { font-size: 14px; letter-spacing: .05em; }
 .label.place[data-style="study"] span { font-size: 13px; letter-spacing: .02em; }
 .label.quiet[data-style="study"] i { display: none; }
 .label.place[data-style="active"] span { font-size: 21px; font-weight: 600; letter-spacing: .03em; }
 .label.water span { font: italic 15px var(--sea-face); color: var(--sea); }
+.label.water.night span { color: #b9def2; }
 .label.water[data-style="study"] span { font-size: 14px; }
 .label.water[data-style="active"] span { font-size: 21px; }
 .label[data-style="hint"] span { font-size: 19px; letter-spacing: .1em; }
@@ -95,6 +97,7 @@ button:disabled { opacity: .65; cursor: default; }
 #menu {
   position: absolute; right: 0; top: 52px; width: 218px; padding: 6px; border-radius: 10px; z-index: 2;
   background: var(--panel); border: 1px solid var(--line); box-shadow: 0 8px 24px #22343d26; pointer-events: auto;
+  max-height: calc(100dvh - 84px); overflow-y: auto; overscroll-behavior: contain;
 }
 #menu button { display: block; width: 100%; border: 0; text-align: left; background: none; padding: 10px 12px; }
 #menu button:hover, #menu label:hover { background: #e6edf0; }

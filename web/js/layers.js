@@ -1,11 +1,13 @@
-// Satellite texture and terrain relief, streamed as tiles.
+// Satellite texture, terrain relief and city lights, streamed as tiles.
 //
-// Both layers are drawn over the filled countries through the stencil buffer, so they appear
+// All layers are drawn over the filled countries through the stencil buffer, so they appear
 // only on places the player has visited, and only those tiles are ever requested. Texture
-// replaces the fill colour; relief brightens or darkens whatever is beneath it, so the two
-// work alone or together.
+// replaces the fill colour; relief brightens or darkens whatever is beneath it; lights cover
+// only the built-up areas, as streets and buildings by day and warm lights by night. They work
+// alone or together.
 import * as THREE from "three";
 import { toVector } from "./geometry.js";
+import { urbanTexture, URBAN_SIZE } from "./urban.js";
 
 const LEVELS = 6;             // level 5 is 128 x 64 tiles, each lower level half that
 const KEEP = 96;              // tiles kept in memory per layer
@@ -45,6 +47,108 @@ const RELIEF_FRAGMENT = /* glsl */ `
     gl_FragColor = vec4(vec3(clamp(0.5 + change * (change < 0.0 ? 0.62 : 0.5), 0.12, 0.95)), 1.0);
   }`;
 
+// The made-up city at a size that suits the zoom. Zoomed right in, a block is about 100 m. Zoomed
+// out, blocks double in size as needed to stay 2 to 4 pixels across, fading from one size to the next.
+// The ground is split into districts. Each turns its streets by an angle read from smooth noise over
+// the sphere, so streets nearly line up from one district to the next but drift with distance.
+const CITY = /* glsl */ `
+  varying vec3 vN; varying vec3 vEarth; varying vec2 vUv;
+  uniform sampler2D map;     // r: light, g: root of its glow
+  uniform sampler2D urban;
+  uniform float density;     // device pixels per screen pixel
+  uniform vec3 sunward; uniform float clock;
+  const float SMALLEST = 1.0 / 2048.0; // least size of the pattern, in earth radii: 3.1 km
+  const float ACROSS = 51.0;           // screen pixels it should cover, at least
+  const float DISTRICT = 0.9;          // size of a district, as a share of the pattern
+
+  vec3 random(ivec3 at) { // three values from 0 to 1 (pcg3d, Jarzynski and Olano 2020)
+    uvec3 v = uvec3(at) * 1664525u + 1013904223u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    return vec3(v >> 8u) / 16777216.0;
+  }
+  float noise(vec3 p) {
+    ivec3 i = ivec3(floor(p)); vec3 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    vec4 a = vec4(random(i).x, random(i + ivec3(1, 0, 0)).x, random(i + ivec3(0, 1, 0)).x, random(i + ivec3(1, 1, 0)).x);
+    vec4 b = vec4(random(i + ivec3(0, 0, 1)).x, random(i + ivec3(1, 0, 1)).x, random(i + ivec3(0, 1, 1)).x, random(i + ivec3(1)).x);
+    vec4 c = mix(a, b, f.z);
+    return mix(mix(c.x, c.y, f.x), mix(c.z, c.w, f.x), f.y);
+  }
+  // at is a place on one side of a cube round the globe; pixel is a device pixel in earth radii.
+  vec4 pattern(vec2 at, int side, float size, float pixel) {
+    float cell = DISTRICT * size;
+    vec2 here = at / cell, corner = floor(here);
+    vec2 centre = vec2(0.0), beside = vec2(0.0);
+    float near = 1e9, next = 1e9;
+    ivec2 id = ivec2(0);
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+      ivec2 k = ivec2(corner) + ivec2(i, j);
+      vec2 c = vec2(k) + 0.1 + 0.8 * random(ivec3(k, side)).xy;
+      float d = dot(here - c, here - c);
+      if (d < near) { next = near; beside = centre; near = d; centre = c; id = k; }
+      else if (d < next) { next = d; beside = c; }
+    }
+    vec3 on = side < 2 ? vec3(1.0, centre * cell) : side < 4 ? vec3(centre.y * cell, 1.0, centre.x * cell) : vec3(centre * cell, 1.0);
+    on = normalize(on) * (side % 2 == 0 ? 1.0 : -1.0) / cell;
+    float turn = 6.2832 * (0.75 * noise(on / 8.0) + 0.25 * noise(on / 2.5 + 31.0));
+    vec2 from = (here - centre) * DISTRICT;
+    from = vec2(from.x * cos(turn) + from.y * sin(turn), from.y * cos(turn) - from.x * sin(turn));
+    float texels = pixel * ${URBAN_SIZE}.0 / size;
+    vec4 c = textureLod(urban, from + random(ivec3(id, side + 6)).xy, log2(max(texels, 1.0)));
+    // Lighter and darker neighbourhoods, so a big city is not one even grey
+    c.r *= 0.78 + 0.3 * noise(vec3(at, float(side)) / size * vec3(1.7, 1.7, 0.0) + 7.0) + 0.14 * random(ivec3(id, side + 12)).x;
+    // An avenue between districts, one pixel wide or its real width
+    float edge = (next - near) / (2.0 * distance(centre, beside)) * cell;
+    float avenue = 1.0 - smoothstep(0.5, 1.2, edge / max(pixel * 0.7, size * 1.3 / ${URBAN_SIZE}.0));
+    return mix(c, vec4(0.32, 0.35, 0.95, c.a), 0.8 * avenue);
+  }
+  float pixelSize(vec3 e) { return max(length(dFdx(e)), length(dFdy(e))); }
+  vec4 city(vec3 e, float pixel) {
+    vec3 a = abs(e); // laying it on the sides of a cube keeps it nearly square everywhere
+    vec2 at; int side;
+    if (a.x > a.y && a.x > a.z) { at = e.yz / e.x; side = e.x > 0.0 ? 0 : 1; }
+    else if (a.y > a.z) { at = e.zx / e.y; side = e.y > 0.0 ? 2 : 3; }
+    else { at = e.xy / e.z; side = e.z > 0.0 ? 4 : 5; }
+    float zoom = max(0.0, log2(pixel * density * ACROSS / SMALLEST));
+    float size = SMALLEST * exp2(floor(zoom)), blend = smoothstep(0.35, 0.65, fract(zoom));
+    if (blend <= 0.0) return pattern(at, side, size, pixel);
+    if (blend >= 1.0) return pattern(at, side, 2.0 * size, pixel);
+    return mix(pattern(at, side, size, pixel), pattern(at, side, 2.0 * size, pixel), blend);
+  }
+`;
+
+const URBAN_FRAGMENT = CITY + /* glsl */ `
+  void main() {
+    vec3 n = normalize(vN); hideFarSide(n);
+    vec3 e = normalize(vEarth);
+    float pixel = pixelSize(e);
+    float lit = texture2D(map, vUv).r;
+    float day = 1.0 - clock * nightfall(dot(e, sunward));
+    if (lit < 0.004 || day < 0.004) discard;
+    vec4 c = city(e, pixel);
+    // Bright areas are solid city. Dimmer ones are scattered blocks with the land showing between.
+    float cover = smoothstep(0.6 * c.a, 0.6 * c.a + 0.16, 1.4 * lit) * day;
+    vec3 tint = mix(vec3(0.90, 0.96, 1.04), vec3(1.08, 0.98, 0.87), c.g);
+    gl_FragColor = vec4(light(c.r * tint, n), 0.94 * cover);
+  }`;
+
+const LIGHTS_FRAGMENT = CITY + /* glsl */ `
+  void main() {
+    vec3 n = normalize(vN); hideFarSide(n);
+    vec3 e = normalize(vEarth);
+    float night = clock * nightfall(dot(e, sunward));
+    float pixel = pixelSize(e);
+    vec2 t = texture2D(map, vUv).rg;
+    if (night < 0.004 || t.g < 0.01) discard;
+    // Closer than the data's own detail, the light gathers along the streets and the haze thins.
+    float near = smoothstep(0.5, 3.5, log2(7.3e-5 / pixel));
+    float lamp = city(e, pixel).b;
+    float level = 0.85 * t.r * mix(0.45 + 1.1 * lamp, 0.10 + 1.30 * lamp * lamp, near) + mix(0.6, 0.20, near) * t.g * t.g;
+    vec3 warm = mix(vec3(1.0, 0.50, 0.16), vec3(1.0, 0.86, 0.60), smoothstep(0.15, 1.0, level));
+    gl_FragColor = vec4(min(warm * level, 1.0) * night, 1.0);
+  }`;
+
 export class Layers {
   constructor(shared, shading, redraw) {
     this.shared = shared;
@@ -57,6 +161,7 @@ export class Layers {
     this.layers = {
       texture: { on: false, tiles: new Map(), order: 2.2 },
       relief: { on: false, tiles: new Map(), order: 2.6 },
+      lights: { on: false, tiles: new Map(), order: 2.4 },
     };
     this.loading = 0;
     this.tick = 0;
@@ -70,8 +175,9 @@ export class Layers {
         return r.json();
       });
       try {
-        const { tiles } = await this.index;
+        const { tiles, lights } = await this.index;
         this.exists = new Set(tiles);
+        this.layers.lights.exists = withParents(lights); // the other layers cover all land
         this.#collect();
       } catch (err) {
         console.error(err);
@@ -98,13 +204,7 @@ export class Layers {
 
   // Every tile, at any level, that holds part of a shown place.
   #collect() {
-    this.needed = new Set();
-    if (!this.exists) return;
-    for (const t of this.wanted.keys()) {
-      if (!this.exists.has(t)) continue;
-      let x = t % 128, y = Math.floor(t / 128);
-      for (let level = LEVELS - 1; level >= 0; level--, x >>= 1, y >>= 1) this.needed.add(keyOf(level, x, y));
-    }
+    this.needed = withParents(this.exists ? [...this.wanted.keys()].filter((t) => this.exists.has(t)) : []);
   }
 
   // Choose and place tiles for this frame. `pixels` is screen pixels per radian at distance 1.
@@ -119,7 +219,7 @@ export class Layers {
       for (const tile of layer.tiles.values()) if (tile.mesh) tile.mesh.visible = false;
       if (!layer.on || !this.exists) continue;
       const seen = (key, level, x, y) => {
-        if (!this.needed.has(key)) return false;
+        if (!this.needed.has(key) || layer.exists?.has(key) === false) return false;
         const s = this.#shape(key, level, x, y);
         // over the horizon, or out of frame
         if (s.centre.angleTo(eye) - s.angle > Math.acos(1 / distance)) return false;
@@ -165,12 +265,12 @@ export class Layers {
   async #load(layer, tile, [level, x, y]) {
     tile.state = "loading";
     this.loading++;
-    const name = layer === this.layers.texture ? "texture" : "relief";
+    const name = Object.keys(this.layers).find((n) => this.layers[n] === layer);
     try {
       const r = await fetch(`tiles/${name}/${level}/${x}_${y}.webp`);
       if (!r.ok) throw new Error(`tile ${name} ${level}/${x}_${y}: ${r.status}`);
       const image = await createImageBitmap(await r.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
-      const texture = name === "texture" ? new THREE.Texture(image) : slopeTexture(image);
+      const texture = name === "texture" ? new THREE.Texture(image) : pairTexture(image);
       texture.flipY = false;
       texture.generateMipmaps = true;
       texture.minFilter = THREE.LinearMipmapLinearFilter;
@@ -190,6 +290,7 @@ export class Layers {
   }
 
   #mesh(name, layer, texture, shape) {
+    if (name === "lights") return this.#lights(layer, texture, shape);
     const relief = name === "relief";
     const material = new THREE.ShaderMaterial({
       vertexShader: VERTEX,
@@ -210,6 +311,33 @@ export class Layers {
     return mesh;
   }
 
+  // Buildings under the relief and the night shadow, and lights above both.
+  #lights(layer, texture, shape) {
+    this.urban ??= { value: urbanTexture() };
+    const { camera, sunward, clock, density } = this.shared;
+    const both = new THREE.Object3D();
+    both.visible = false;
+    for (const [fragment, order, blend] of [
+      [URBAN_FRAGMENT, layer.order, {}],
+      [LIGHTS_FRAGMENT, 2.97, { // screen: adds light without going past white
+        blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor,
+        blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+      }],
+    ]) {
+      const mesh = new THREE.Mesh(shape.geometry, new THREE.ShaderMaterial({
+        vertexShader: VERTEX, fragmentShader: this.shading + fragment,
+        uniforms: { map: { value: texture }, urban: this.urban, camera, sunward, clock, density },
+        transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+        stencilWrite: true, stencilFunc: THREE.EqualStencilFunc, stencilRef: 1, ...blend,
+      }));
+      mesh.frustumCulled = false;
+      mesh.renderOrder = order;
+      both.add(mesh);
+    }
+    this.group.add(both);
+    return both;
+  }
+
   #evict() {
     for (const layer of Object.values(this.layers)) {
       const limit = layer.on ? KEEP : 0;
@@ -219,8 +347,7 @@ export class Layers {
       for (const [key, tile] of old) {
         if (ready <= limit) break;
         tile.mesh.removeFromParent();
-        tile.mesh.material.uniforms.map.value.dispose();
-        tile.mesh.material.dispose();
+        tile.mesh.traverse(({ material }) => { material?.uniforms.map.value.dispose(); material?.dispose(); });
         layer.tiles.delete(key);
         ready--;
       }
@@ -259,8 +386,19 @@ export class Layers {
   }
 }
 
-// Relief tiles hold the east slope above the north slope; pack them side by side in two channels.
-function slopeTexture(image) {
+// Finest-level tiles given as x + 128 * y, and every coarser tile over them, as keys.
+function withParents(tiles) {
+  const all = new Set();
+  for (const t of tiles) {
+    let x = t % 128, y = Math.floor(t / 128);
+    for (let level = LEVELS - 1; level >= 0; level--, x >>= 1, y >>= 1) all.add(keyOf(level, x, y));
+  }
+  return all;
+}
+
+// Relief tiles hold the east slope above the north slope, and light tiles the light above its
+// glow. Put the two halves in two channels.
+function pairTexture(image) {
   const { width: w, height } = image, h = height / 2;
   const canvas = new OffscreenCanvas(w, height);
   const context = canvas.getContext("2d", { willReadFrequently: true });

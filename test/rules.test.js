@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { Atlas, Game, pickRound, the } from "../web/js/rules.js";
 import { NameIndex, normalize } from "../web/js/names.js";
+import { earthDate, sunAt } from "../web/js/sun.js";
 
 const world = JSON.parse(readFileSync(new URL("../web/data/world.json", import.meta.url)));
 const atlas = new Atlas(world, { waters: true });
@@ -290,4 +291,35 @@ test("without waters, their names are recognised but not accepted", () => {
   assert.equal(names.lookupPlace("Kirgistan").match.name, "Kyrgyzstan");
   assert.deepEqual(names.lookupPlace("Nigera").choices.sort(), ["Niger", "Nigeria"]);
   for (const name of Object.keys(world.places)) assert.equal(names.lookupPlace(name).match.name, name);
+});
+
+test("the Earth clock runs a day a minute from the start of 2027", () => {
+  assert.equal(earthDate(0).toISOString(), "2027-01-01T00:00:00.000Z");
+  assert.equal(earthDate(60000).toISOString(), "2027-01-02T00:00:00.000Z");
+  assert.equal(earthDate(90500).toISOString(), "2027-01-02T12:12:00.000Z");
+});
+
+test("the sun is overhead in the right place", () => {
+  const near = (date, [lon, lat], tol = 0.1) => {
+    const [x, y] = sunAt(new Date(date));
+    assert.ok(Math.abs(((x - lon + 540) % 360) - 180) < tol && Math.abs(y - lat) < tol, `${date}: ${x}, ${y}`);
+  };
+  near("2027-01-01T00:00Z", [-179.2, -23.03]); // midnight in London, noon at the date line
+  near("2027-01-01T12:00Z", [0.85, -22.98]);
+  near("2027-03-20T20:25Z", [-124.4, 0]);      // equinox
+  near("2027-06-21T14:11Z", [-32.3, 23.44]);   // solstice
+  near("2027-11-03T12:00Z", [-4.1, -15.0], 0.15);    // sundials run 16 minutes fast
+});
+
+test("every city light tile can be reached from the ones above it", () => {
+  const dir = new URL("../web/tiles/", import.meta.url);
+  const { tiles, lights, levels } = JSON.parse(readFileSync(new URL("index.json", dir)));
+  const land = new Set(tiles);
+  assert.ok(lights.length > 2000 && lights.length < tiles.length);
+  for (const t of lights) {
+    assert.ok(land.has(t));
+    for (let level = levels - 1, x = t % 128, y = Math.floor(t / 128); level >= 0; level--, x >>= 1, y >>= 1) {
+      assert.ok(existsSync(new URL(`lights/${level}/${x}_${y}.webp`, dir)), `${level}/${x}_${y}`);
+    }
+  }
 });

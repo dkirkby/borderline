@@ -41,9 +41,14 @@ These menu options are off at first and remembered on each device:
 
 - **Satellite texture** shows NASA's Blue Marble imagery (July 2004) in place of the flat country colours.
 - **Terrain relief** shades mountains and valleys from NOAA's ETOPO 2022 elevation model, using the globe's own light.
+- **Urban texture** covers built-up areas, taken from NASA's Black Marble night lights (2016). By day they look like
+  streets and buildings, in a pattern the game makes up (`web/js/urban.js`). With the Earth clock on, they glow with warm
+  light on the night side.
+- **Earth clock** shades the night side of the globe. Each minute of play is a day on earth, starting at midnight UTC on
+  1 January 2027, and the sun is where it would really be at that date and time (`web/js/sun.js`).
 - **All borders** draws every country's outline in light gray, without names.
 
-Texture and relief work alone or together, and only on places you have visited. Only the tiles in view are downloaded.
+Satellite texture, relief and urban texture work alone or together, and only on places you have visited. Only the tiles in view are downloaded.
 
 After a game, **Study the map** fills in and names every country.
 
@@ -64,8 +69,10 @@ needed. **Compact letter pad** in the menu turns it off.
 | `web/js/rules.js` | Rules, route finding, choosing rounds. No page code |
 | `web/js/names.js` | Matches typed names: aliases, accents, small typos |
 | `web/js/globe.js` | three.js globe, general perspective view, versor drag, zoom, labels |
+| `web/js/sun.js` | Turns game time into a date and the sun's position |
 | `web/js/pad.js` | Letter pad for phones |
-| `web/js/layers.js` | Streams and draws the texture and relief tiles |
+| `web/js/layers.js` | Streams and draws the texture, relief and city light tiles |
+| `web/js/urban.js` | Makes the pattern of streets and buildings |
 | `web/js/geometry.js` | Outlines and coasts to meshes on the sphere |
 | `web/js/main.js` | Connects the game to the page |
 | `test/rules.test.js` | `npm test` |
@@ -84,16 +91,22 @@ Which places are separate, merged or left out is decided in `tools/places.py`. N
 Sahara by who controls them, so `build_places()` in `tools/build_data.py` redraws those two. Water names, aliases and
 which waters count as part of a bigger one (for messages only) are in `tools/waters.py`.
 
-### Texture and relief tiles
+### Map tiles
 
-`web/tiles/` holds six zoom levels of 675-pixel WebP tiles, 483 MB in all, with no file over 400 kB. The finest level
+`web/tiles/` holds six zoom levels of 675-pixel WebP tiles, about 520 MB in all, with no file over 400 kB. The finest level
 keeps the full detail of both sources, 240 pixels per degree (about 460 m). To rebuild:
 
     tools/download_layers.sh        # 5.4 GB into data/raw/
     uv pip install --python .venv/bin/python rasterio==1.5.2 pillow==13.0.0
     .venv/bin/python tools/build_tiles.py
+    tools/download_lights.sh        # 180 MB into data/raw/
+    .venv/bin/python tools/build_lights.py
 
-The build takes about five minutes and needs about 45 GB of free disk for working files in `data/raw/work/`, which can be
+City lights must be built last, because `build_tiles.py` starts `web/tiles/` afresh. Light dimmer than 48 out of 255
+(`THRESHOLD` in `tools/build_lights.py`) is mostly glare around cities, so it is left out. What remains covers about 2% of
+all land. Gas flares and other bright lights outside cities count as built up too.
+
+The build takes about seven minutes and needs about 45 GB of free disk for working files in `data/raw/work/`, which can be
 deleted afterwards.
 
 ## Publishing
@@ -108,4 +121,6 @@ The code is under the [MIT License](LICENSE). It includes [three.js](https://thr
 - Borders, coasts and seas: [Natural Earth](https://www.naturalearthdata.com), public domain
 - Imagery: [Blue Marble Next Generation](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/),
   NASA Earth Observatory
+- City lights: [Black Marble 2016](https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps), NASA Earth
+  Observatory
 - Elevation: [ETOPO 2022](https://doi.org/10.25921/fd45-gt74), NOAA National Centers for Environmental Information

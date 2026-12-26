@@ -23,15 +23,32 @@ const SHADING = /* glsl */ `
     vec3 shadowTint = mix(vec3(0.92, 0.96, 1.0), vec3(1.0), smoothstep(0.55, 1.0, level));
     return min(color * level * shadowTint, vec3(1.0));
   }
+  // How dark it is where the sun's height has this sine: from 0 at sunset to 1 when the sun is
+  // 14 degrees down.
+  float nightfall(float sine) { return 1.0 - smoothstep(-0.24, 0.02, sine); }
   void hideFarSide(vec3 n) { if (n.z * camera < 1.0) discard; }
 `;
 
+// For layers drawn as one sheet over the whole screen.
+const SHEET_VERTEX = `varying vec2 ndc; void main() { ndc = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+const SHEET = /* glsl */ `
+  varying vec2 ndc;
+  uniform vec2 halfSize;    // tangent of the half field of view, per axis
+  uniform vec2 offset;      // where the view centre sits, from mid-screen
+  // The point on the globe under this pixel. Returns 0 off the globe, with a soft edge.
+  float surface(out vec3 n) {
+    vec3 ray = normalize(vec3((ndc - offset) * halfSize, -1.0));
+    float b = camera * ray.z;               // ray from (0, 0, camera)
+    float miss = sqrt(max(camera * camera - b * b, 0.0)); // closest approach to the centre
+    float soft = fwidth(miss);
+    n = normalize(vec3(0.0, 0.0, camera) + ray * (-b - sqrt(max(1.0 - miss * miss, 0.0))));
+    return 1.0 - smoothstep(1.0 - soft, 1.0, miss);
+  }
+`;
+
 const BASE = {
-  vertexShader: `varying vec2 ndc; void main() { ndc = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
-  fragmentShader: SHADING + /* glsl */ `
-    varying vec2 ndc;
-    uniform vec2 halfSize;    // tangent of the half field of view, per axis
-    uniform vec2 offset;      // where the view centre sits, from mid-screen
+  vertexShader: SHEET_VERTEX,
+  fragmentShader: SHADING + SHEET + /* glsl */ `
     uniform mat3 toEarth;
     uniform vec3 plaster;
     uniform vec3 ink;
@@ -40,12 +57,8 @@ const BASE = {
       return 1.0 - smoothstep(0.5, 1.5, d);
     }
     void main() {
-      vec3 ray = normalize(vec3((ndc - offset) * halfSize, -1.0));
-      float b = camera * ray.z;               // ray from (0, 0, camera)
-      float miss = sqrt(max(camera * camera - b * b, 0.0)); // closest approach to the centre
-      float soft = fwidth(miss);
-      float inside = 1.0 - smoothstep(1.0 - soft, 1.0, miss);
-      vec3 n = normalize(vec3(0.0, 0.0, camera) + ray * (-b - sqrt(max(1.0 - miss * miss, 0.0))));
+      vec3 n;
+      float inside = surface(n);
       vec3 e = toEarth * n;
       float lat = degrees(asin(clamp(e.y, -1.0, 1.0)));
       float lon = degrees(atan(e.x, e.z));
@@ -57,6 +70,18 @@ const BASE = {
       vec3 color = mix(plaster, ink, lines * 0.16);
       gl_FragColor = vec4(light(color, n), inside);
       if (inside <= 0.0) discard;
+    }`,
+};
+
+// A dark veil over the night side: everything under it is darker and has less contrast.
+const NIGHT = {
+  vertexShader: SHEET_VERTEX,
+  fragmentShader: SHADING + SHEET + /* glsl */ `
+    uniform vec3 sun; uniform vec3 color; uniform float strength;
+    void main() {
+      vec3 n;
+      float inside = surface(n);
+      gl_FragColor = vec4(color, inside * nightfall(dot(n, sun)) * strength);
     }`,
 };
 
@@ -137,7 +162,8 @@ export class Globe {
     this.insets = [0, 0, 0]; // pixels covered by panels at the top, bottom and left
     this.lift = 0;        // view centre above mid-screen, as a fraction of half the height
     this.slide = 0;       // and to the right of it, as a fraction of half the width
-    this.shared = { camera: { value: 1 }, pixels: { value: new THREE.Vector2(1, 1) } };
+    this.shared = { camera: { value: 1 }, pixels: { value: new THREE.Vector2(1, 1) },
+      sunward: { value: new THREE.Vector3() }, clock: { value: 0 }, density: { value: this.renderer.getPixelRatio() } };
     this.places = new Map(); // name -> { fill, line, label }
     this.waters = new Map(); // name -> { mesh, label, from: [place] }
     this.names = [];         // labels for unvisited places while studying: { label, radius }
@@ -147,12 +173,19 @@ export class Globe {
     this.reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
     this.onview = () => {};
 
+    const sheet = { halfSize: { value: new THREE.Vector2() }, offset: { value: new THREE.Vector2() } };
     this.base = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.#material(BASE, {
-      halfSize: { value: new THREE.Vector2() }, offset: { value: new THREE.Vector2() }, toEarth: { value: new THREE.Matrix3() },
+      ...sheet, toEarth: { value: new THREE.Matrix3() },
       plaster: { value: new THREE.Color("#f3f3f0") }, ink: { value: new THREE.Color("#31505f") },
     }));
     this.base.frustumCulled = false;
     this.scene.add(this.base);
+    this.night = new THREE.Mesh(this.base.geometry, this.#material(NIGHT, {
+      ...sheet, sun: { value: new THREE.Vector3() }, color: { value: new THREE.Color("#1a2b45") }, strength: { value: 0.54 },
+    }));
+    this.night.renderOrder = 2.95; // over the surface, under the outlines of visited places
+    this.night.frustumCulled = this.night.visible = false;
+    this.scene.add(this.night);
 
     this.#controls();
     new ResizeObserver(() => this.#resize()).observe(canvas);
@@ -214,12 +247,19 @@ export class Globe {
     this.invalidate();
   }
 
-  // Turn "texture" or "relief" on or off. Resolves to false if its data could not be loaded.
+  // Turn "texture", "relief" or "lights" on or off. Resolves to false if its data could not be loaded.
   async setLayer(name, on) {
     const ok = await this.layers.set(name, on);
     this.labelLayer.dataset.texture = this.layers.layers.texture.on;
     this.#drawBorders();
     return ok;
+  }
+
+  // Shade the night side. `sun` is called for each frame and gives { at: [lon, lat], moving },
+  // or null for no shading. Pass null to turn it off.
+  setSun(sun) {
+    this.sun = sun;
+    this.invalidate();
   }
 
   // All borders in light gray, with no names.
@@ -531,12 +571,22 @@ export class Globe {
     u.halfSize.value.set(...this.half);
     u.offset.value.set(this.slide, this.lift);
     u.toEarth.value.setFromMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(this.earth.quaternion.clone().invert()));
+    const sun = this.sun?.();
+    this.night.visible = !!sun;
+    this.sunward = sun && toVector(...sun.at);
+    this.shared.clock.value = sun ? 1 : 0;
+    if (sun) this.shared.sunward.value.copy(this.sunward);
+    if (sun) this.night.material.uniforms.sun.value.copy(this.sunward).applyQuaternion(this.earth.quaternion);
     this.scene.updateMatrixWorld();
     this.layers.update(this.camera, this.earth, d, this.size[1] / 2 / this.half[1] * this.renderer.getPixelRatio());
     this.renderer.render(this.scene, this.camera);
     this.#placeLabels();
     this.onview(this);
     if (this.flight || this.fades.size || this.spinning || settling) this.invalidate();
+    else if (sun?.moving) { // slow enough that 30 frames a second will do
+      clearTimeout(this.sunrise);
+      this.sunrise = setTimeout(() => this.invalidate(), 30);
+    }
   }
 
   // Screen position of a point on the earth, or null when it is over the horizon.
@@ -563,6 +613,7 @@ export class Globe {
       el.hidden = !xy;
       if (!xy) continue;
       el.classList.toggle("tiny", tiny);
+      el.classList.toggle("night", !!this.sunward && at.dot(this.sunward) < -0.11); // halfway into the shadow
       // Measuring forces a layout, so do it only when the text or its style has changed.
       const key = `${style} ${text.textContent}`;
       if (text.measured?.key !== key) text.measured = { key, w: text.offsetWidth, h: text.offsetHeight };

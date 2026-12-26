@@ -3,6 +3,7 @@ import { NameIndex } from "./names.js";
 import { Pad } from "./pad.js";
 import { Globe, START_HEIGHT } from "./globe.js";
 import { toVector, DEG } from "./geometry.js";
+import { earthDate, sunAt } from "./sun.js";
 
 const $ = (id) => document.getElementById(id);
 const screen = (name) => { document.body.dataset.screen = name; };
@@ -92,12 +93,19 @@ function startClock() {
 }
 
 function stopClock() {
-  clearInterval(clock?.timer);
+  if (!clock) return;
+  clearInterval(clock.timer);
+  clock.end ??= performance.now();
 }
+
+const elapsed = () => (clock.end ?? performance.now()) - clock.start;
+
+// Where the sun is on the Earth clock. It stops with the game.
+const sun = () => (game ? { at: sunAt(earthDate(elapsed())), moving: !clock.end } : null);
 
 // Whole seconds as 4:07, or 1:04:07 past the hour
 function showTime() {
-  const t = Math.floor((performance.now() - clock.start) / 1000);
+  const t = Math.floor(elapsed() / 1000);
   const two = (n) => String(n).padStart(2, "0");
   const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60;
   $("time").textContent = h ? `${h}:${two(m)}:${two(t % 60)}` : `${m}:${two(t % 60)}`;
@@ -370,14 +378,14 @@ function toggleMenu(open) {
   $("menu-button").setAttribute("aria-expanded", open);
 }
 
-// Texture and relief are off until chosen, then remembered on this device.
+// Map layers are off until chosen, then remembered on this device.
 const remembered = (key, usual = false) => {
   try { return (localStorage.getItem(key) ?? (usual ? "on" : "off")) === "on"; } catch { return usual; }
 };
 const remember = (key, on) => { try { localStorage.setItem(key, on ? "on" : "off"); } catch { /* private window */ } };
 
 function setUpLayers() {
-  for (const name of ["texture", "relief"]) {
+  for (const name of ["texture", "relief", "lights"]) {
     const box = $(`show-${name}`);
     const apply = async () => {
       if (await globe.setLayer(name, box.checked)) return remember(name, box.checked);
@@ -388,6 +396,10 @@ function setUpLayers() {
     box.onchange = apply;
     if (box.checked) apply();
   }
+  const day = $("show-clock");
+  day.checked = remembered("clock");
+  day.onchange = () => { remember("clock", day.checked); globe.setSun(day.checked ? sun : null); };
+  if (day.checked) globe.setSun(sun);
   const borders = $("show-borders");
   borders.checked = remembered("borders");
   borders.onchange = () => { remember("borders", borders.checked); globe.setBorders(borders.checked); };
