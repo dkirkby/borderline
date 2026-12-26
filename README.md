@@ -2,7 +2,7 @@
 
 **Play it at <https://dkirkby.github.io/borderline/>**
 
-Get from one country to another by naming neighbours and seas, on a globe that only shows where you have been.
+Get from one country to another by naming neighbours and hopping across seas, on a globe that only shows where you have been.
 
 ## Run it locally
 
@@ -12,38 +12,50 @@ No install step is needed. To set up a particular round, add `?from=Chad&to=Mong
 
 ## Rules
 
-- From land, name a country that shares a land border, or a body of water on your coast.
-- From water, the next move must be land, at most 1,300 km from the coast you left (shortest distance between the
-  two coasts on that water, on a spherical earth). Change `MAX_CROSSING_KM` in `web/js/rules.js` to adjust it.
-- Waters are split exactly as Natural Earth splits them, so Croatia is on the Adriatic Sea and not the Mediterranean.
-  If you name the bigger water, the game says so without counting a miss. "Atlantic" and "Pacific" pick the north or
-  south half on your coast.
-- Entering water is one step and landing is another.
-- Going back to a country or water you have already visited is allowed. It costs a step and adds a backtrack.
+- Name a country that shares a land border with yours, or one across a single body of water, at most 1,300 km from
+  coast to coast (shortest distance over that water, on a spherical earth). Each is one step. Change
+  `MAX_CROSSING_KM` in `web/js/rules.js` to adjust the limit.
+- Waters are split exactly as Natural Earth splits them. Croatia is on the Adriatic Sea and not the Mediterranean, so
+  Croatia to Tunisia is not a single crossing.
+- Going back somewhere you have already visited is allowed. It costs a step and adds a backtrack.
 - **Hint** outlines a good next move and spells out its name, one letter every 5 seconds (`HINT_LETTER_MS` in
-  `web/js/main.js`). It picks a country if one lies on a route within 2 steps of the shortest, otherwise a body of water.
-  If only visited places lead on, it points back to one of them.
+  `web/js/main.js`). If only visited places lead on, it points back to one of them.
 - Naming a real place you can't go to is a miss. Unrecognised or ambiguous names cost nothing.
 - Spelling mistakes are corrected, and the correction is shown.
 
+### With "Bodies of water" on
+
+This menu option makes you name each sea you cross. It is off at first. Changing it mid-game applies from the next game or
+restart.
+
+- From land, name a country that shares a land border, or a body of water on your coast. From water, the next move must
+  be land, within the same limit of the coast you left. Entering water is one step and landing is another.
+- If you name a bigger water than the one on your coast, the game says so without counting a miss. "Atlantic" and
+  "Pacific" pick the north or south half on your coast.
+- A hint picks a country if one lies on a route within 2 steps of the shortest, otherwise a body of water.
+- **Study the map** also names every body of water and draws the lines between them.
+
 ## Map layers
 
-The menu has three map switches, all off at first and remembered on each device:
+These menu options are off at first and remembered on each device:
 
 - **Satellite texture** shows NASA's Blue Marble imagery (July 2004) in place of the flat country colours.
 - **Terrain relief** shades mountains and valleys from NOAA's ETOPO 2022 elevation model, using the globe's own light.
-
 - **All borders** draws every country's outline in light gray, without names.
 
 Texture and relief work alone or together, and only on places you have visited. Only the tiles in view are downloaded.
 
 After a game, **Study the map** fills in and names every country.
 
-## Typing on a phone
+## Typing
+
+Once two letters are typed, the game offers the next word of any name that fits: "no" offers "North " and then "North K"
+offers "North Korea". Words shared by several names come first, and the rest wait until at most five fit. They come from
+the whole world, not just from legal moves, so they give no answers away. Tap one, or press Tab to take the first. The up
+and down arrows choose another.
 
 On touch screens a three-row letter pad replaces the phone's keyboard, which would hide half the globe. Spaces aren't
-needed. When at most three names start with the letters typed, they appear above the pad to tap. They come from the whole
-world, not just from legal moves, so they give no answers away. **Compact letter pad** in the menu turns it off.
+needed. **Compact letter pad** in the menu turns it off.
 
 ## Code
 

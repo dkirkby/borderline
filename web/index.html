@@ -37,8 +37,13 @@
     <div id="menu" hidden>
       <label><input type="checkbox" id="show-texture"> Satellite texture</label>
       <label><input type="checkbox" id="show-relief"> Terrain relief</label>
+      <hr>
       <label><input type="checkbox" id="show-borders"> All borders</label>
-      <label id="pad-choice" hidden><input type="checkbox" id="use-pad"> Compact letter pad</label>
+      <label><input type="checkbox" id="name-waters"> Bodies of water</label>
+      <div id="pad-choice" hidden>
+        <hr>
+        <label><input type="checkbox" id="use-pad"> Compact letter pad</label>
+      </div>
       <hr>
       <button id="restart">Restart</button>
       <button id="quit">Quit</button>
@@ -84,7 +89,7 @@
     </div>
   </div>
   <div id="study-bar" hidden>
-    <p>Every country on the map. Zoom in to see more names.</p>
+    <p id="study-note"></p>
     <button id="study-done" class="primary">Done</button>
   </div>
 </main>

@@ -1,4 +1,4 @@
-import { Atlas, Game, pickRound, the, MAX_CROSSING_KM } from "./rules.js";
+import { Atlas, Game, pickRound, the, cap, MAX_CROSSING_KM } from "./rules.js";
 import { NameIndex } from "./names.js";
 import { Pad } from "./pad.js";
 import { Globe, START_HEIGHT } from "./globe.js";
@@ -7,15 +7,16 @@ import { toVector, DEG } from "./geometry.js";
 const $ = (id) => document.getElementById(id);
 const screen = (name) => { document.body.dataset.screen = name; };
 const HINT_LETTER_MS = 5000; // time between letters of a hint
-let atlas, names, globe, game, hint, clock, pad;
+let world, atlas, names, globe, game, hint, clock, pad; // `atlas` has the rules for the next game, `game.atlas` for this one
 
 async function load() {
-  const [world, shapes] = await Promise.all(["world", "shapes"].map(async (f) => {
+  const [data, shapes] = await Promise.all(["world", "shapes"].map(async (f) => {
     const r = await fetch(`data/${f}.json`);
     if (!r.ok) throw new Error(`data/${f}.json: ${r.status}`);
     return r.json();
   }));
-  atlas = new Atlas(world);
+  world = data;
+  setUpRules();
   names = new NameIndex(world);
   globe = new Globe($("globe"), $("labels"), shapes, world);
   globe.onview = () => {
@@ -66,13 +67,22 @@ function begin(round) {
   $("result").hidden = $("study-bar").hidden = true;
   $("move-form").hidden = false;
   clearEntry();
-  say(`Name a country that borders ${the(game.start)}` +
-    (atlas.watersOf[game.start].length ? ", or a body of water on its coast." : "."));
+  say(opening());
   refresh();
   measurePanels();
   lookAtPlayer();
   startClock();
   focusEntry();
+}
+
+function opening() {
+  const { atlas, start } = game;
+  const borders = atlas.places[start].borders.length > 0;
+  const coast = atlas.namesWaters ? atlas.watersOf[start].length : atlas.nextTo[start].length > atlas.places[start].borders.length;
+  const sea = atlas.namesWaters ? `a body of water on ${borders ? "its" : "the"} coast`
+    : `${borders ? "one" : "a country"} within ${MAX_CROSSING_KM.toLocaleString("en")} km across the water`;
+  if (!borders) return `Name ${sea}${atlas.namesWaters ? ` of ${the(start)}` : ` from ${the(start)}`}.`;
+  return `Name a country that borders ${the(start)}${coast ? `, or ${sea}` : ""}.`;
 }
 
 function startClock() {
@@ -133,9 +143,9 @@ function say(text, miss = false) {
 
 // What to frame for a country, or for the part of a sea off the player's coast.
 function frameOf(name, kind) {
-  const place = atlas.places[kind === "place" ? name : game.at];
+  const place = world.places[kind === "place" ? name : game.at];
   if (kind === "place") return place;
-  const at = atlas.waters[name].at[game.at];
+  const at = world.waters[name].at[game.at];
   const away = toVector(...at).angleTo(toVector(...place.at)) / DEG;
   return { at, radius: Math.min(14, Math.max(2.5, away)) };
 }
@@ -193,10 +203,12 @@ function submit(event) {
   event.preventDefault();
   const typed = $("where").value.trim();
   if (!typed || game?.status !== "playing") return;
-  const found = names.lookup(typed);
+  const waters = game.atlas.namesWaters;
+  const found = waters ? names.lookup(typed) : names.lookupPlace(typed);
+  if (found.water) return retry(`${cap(the(found.water))} is a body of water. In this game, name the country on the other side.`);
   const { entry: match, choices } = found.match ? game.resolve(found.match) : found;
   if (choices) return retry(`Did you mean ${listNames(choices)}?`);
-  if (!match) return retry(`“${typed}” isn’t a country or body of water in this game. Check the spelling?`);
+  if (!match) return retry(`“${typed}” isn’t a country${waters ? " or body of water" : ""} in this game. Check the spelling?`);
 
   const fixed = found.corrected ? `“${typed}” corrected to ${match.said ?? match.name}. ` : "";
   if (fixed) $("where").value = match.said ?? match.name;
@@ -239,7 +251,7 @@ function listNames(list) {
 function retry(text, miss = false) {
   say(text, miss);
   measurePanels();
-  $("suggestions").replaceChildren();
+  offer([]);
   if (pad.on) pad.startOver(); else $("where").select();
 }
 
@@ -254,16 +266,46 @@ function clearEntry() {
   suggest();
 }
 
-// Offer whole names to tap once a few letters narrow them down. At sea only land will do.
+// Offer the next word of any name that fits. Waters count only when the player could name one.
 function suggest() {
-  const found = pad.on && game ? names.complete($("where").value, game.sea ? ["place"] : undefined) : [];
-  $("suggestions").replaceChildren(...found.map((name) => {
+  const landOnly = game?.sea || !game?.atlas.namesWaters;
+  offer(game ? names.complete($("where").value, landOnly ? ["place"] : undefined) : []);
+}
+
+function offer(list) {
+  $("suggestions").replaceChildren(...list.map((text) => {
     const b = document.createElement("button");
     b.type = "button";
-    b.textContent = name;
-    b.onclick = () => { $("where").value = name; $("move-form").requestSubmit(); };
+    b.tabIndex = -1; // reached with Tab or the arrow keys from the text box
+    b.value = text;
+    b.textContent = text.trim();
+    b.classList.toggle("more", text.endsWith(" "));
+    b.onpointerdown = (e) => e.preventDefault(); // keep the cursor, and any phone keyboard, where they are
+    b.onclick = () => take(text, true);
     return b;
   }));
+}
+
+// Put a suggestion in the text box. A whole name can go straight in as the player's move.
+function take(text, play) {
+  pad.put(text);
+  if (play && !text.endsWith(" ")) return $("move-form").requestSubmit();
+  focusEntry();
+}
+
+// Tab takes the first suggestion. The up and down arrows pick another, for Tab or Enter to take.
+function suggestionKeys(e) {
+  const all = [...$("suggestions").children];
+  if (!all.length || e.isComposing || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
+  const at = all.findIndex((b) => b.classList.contains("picked"));
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    const to = e.key === "ArrowDown" ? at + 1 : (at < 0 ? all.length : at) - 1;
+    all.forEach((b, i) => b.classList.toggle("picked", i === (to + all.length) % all.length));
+  } else if (e.key === "Tab" && all[Math.max(0, at)].value !== $("where").value) take(all[Math.max(0, at)].value, false);
+  else if (e.key === "Enter" && at >= 0) take(all[at].value, true);
+  else if (e.key === "Escape") offer([]);
+  else return;
+  e.preventDefault();
 }
 
 function setUpPad() {
@@ -286,14 +328,20 @@ function setUpPad() {
 // ---- studying the whole map after a game
 
 function setStudy(on) {
-  globe.study(on);
+  drawStudy(on);
   $("study-bar").hidden = !on;
   $("result").hidden = on;
   if (on) say("");
   measurePanels();
-  const { at, radius } = atlas.places[game.at];
+  const { at, radius } = world.places[game.at];
   globe.flyTo(at, on ? Math.max(24, radius) : radius);
   $(on ? "study-done" : "study").focus({ preventScroll: true });
+}
+
+function drawStudy(on) {
+  const waters = $("name-waters").checked;
+  globe.study(on, waters);
+  $("study-note").textContent = `Every country${waters ? " and body of water" : ""} on the map. Zoom in to see more names.`;
 }
 
 function finish() {
@@ -309,7 +357,7 @@ function finish() {
   $("result-title").textContent = `You made it to ${the(game.target)}`;
   $("result-text").textContent = perfect ? `${tally}. That’s the fewest steps possible.` : `${tally}. It can be done in ${best}:`;
   listRoute($("result-route"), perfect ? [] :
-    [game.start, ...game.best].map((name) => ({ name, kind: name in atlas.places ? "place" : "water" })));
+    [game.start, ...game.best].map((name) => ({ name, kind: name in world.places ? "place" : "water" })));
   $("move-form").hidden = true;
   $("result").hidden = false;
   $("next").focus({ preventScroll: true });
@@ -346,6 +394,29 @@ function setUpLayers() {
   if (borders.checked) globe.setBorders(true);
 }
 
+// Whether bodies of water have to be named. A game keeps the rules it started with.
+function setUpRules() {
+  const box = $("name-waters");
+  box.checked = remembered("waters");
+  const apply = () => { atlas = new Atlas(world, { waters: box.checked }); };
+  apply();
+  box.onchange = () => {
+    remember("waters", box.checked);
+    apply();
+    if (!$("study-bar").hidden) return drawStudy(true);
+    if (game?.status !== "playing") return;
+    if (game.steps || game.misses || game.hints) {
+      say(game.atlas.namesWaters === box.checked ? "This game carries on as it is."
+        : `Your next game will ${box.checked ? "include" : "leave out"} bodies of water. To switch now, choose Restart.`);
+      return measurePanels();
+    }
+    // Nothing done yet, so switch at once, with a new destination if this one is now too close.
+    begin(atlas.route({ at: game.start, sea: null, visited: new Set([game.start]) }, game.target)?.length >= 3 ? game : pickRound(atlas));
+    toggleMenu(true);
+    box.focus({ preventScroll: true });
+  };
+}
+
 $("play").onclick = () => begin(firstRound());
 $("next").onclick = () => begin(pickRound(atlas));
 $("again").onclick = $("restart").onclick = () => begin(game);
@@ -353,6 +424,8 @@ $("study").onclick = () => setStudy(true);
 $("study-done").onclick = () => setStudy(false);
 $("quit").onclick = () => { toggleMenu(false); showTitle(); $("play").focus(); };
 $("move-form").onsubmit = submit;
+$("where").oninput = suggest;
+$("where").onkeydown = suggestionKeys;
 $("hint").onclick = giveHint;
 $("recenter").onclick = lookAtPlayer;
 $("compass").onclick = () => globe.faceNorth();

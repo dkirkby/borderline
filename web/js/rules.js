@@ -6,8 +6,11 @@ export const MAX_CROSSING_KM = 1300;
 const HINT_DETOUR = 2;
 const HINT_BUDGET = 3000; // places to try per route when weighing up a hint
 
+// With `waters` on, a crossing is two moves: into a named body of water, then onto land. With it
+// off, a crossing is one move straight to the far coast, over any single body of water.
 export class Atlas {
-  constructor(world, maxKm = MAX_CROSSING_KM) {
+  constructor(world, { waters = false, maxKm = MAX_CROSSING_KM } = {}) {
+    this.namesWaters = waters;
     this.places = world.places;
     this.waters = world.waters;
     this.groups = world.groups;
@@ -28,8 +31,20 @@ export class Atlas {
     // Waters that lead somewhere, which is all a route needs to consider.
     this.crossings = {};
     for (const name of Object.keys(this.places)) {
-      this.crossings[name] = this.watersOf[name].filter((w) => this.landings[w][name].length);
+      this.crossings[name] = !waters ? [] : this.watersOf[name].filter((w) => this.landings[w][name].length);
     }
+    // Places one move away without naming any water.
+    this.nextTo = {};
+    for (const [name, { borders }] of Object.entries(this.places)) {
+      const across = waters ? [] : this.watersOf[name].flatMap((w) => this.landings[w][name]);
+      this.nextTo[name] = [...new Set([...borders, ...across])];
+    }
+  }
+
+  // Shortest distance from one coast to another over a single body of water, or undefined if they share none.
+  kmAcross(from, to) {
+    const all = this.watersOf[from].map((w) => this.waters[w].km[from][to]).filter((km) => km !== undefined);
+    return all.length ? Math.min(...all) : undefined;
   }
 
   // Whether `water` is commonly thought of as part of the water or group called `bigger`.
@@ -54,7 +69,7 @@ export class Atlas {
           dist[to] = d + cost;
           (levels[d + cost] ??= []).push(to);
         };
-        for (const to of this.places[place].borders) reach(to, 1);
+        for (const to of this.nextTo[place]) reach(to, 1);
         for (const w of this.crossings[place]) {
           if (!visited.has(w)) for (const to of this.landings[w][place]) reach(to, 2);
         }
@@ -97,7 +112,7 @@ export class Atlas {
         if (--budget < 0) return undefined;
         kept.push(node);
         seen.set(node.place, kept);
-        for (const to of this.places[node.place].borders) add(node, to, null, 1);
+        for (const to of this.nextTo[node.place]) add(node, to, null, 1);
         for (const w of this.crossings[node.place]) {
           if (visited.has(w) || node.used.includes(w)) continue;
           for (const to of this.landings[w][node.place]) add(node, to, w, 2);
@@ -170,7 +185,14 @@ export class Game {
       }
       return null;
     }
-    if (places[this.at].borders.includes(name)) return null;
+    if (this.atlas.nextTo[this.at].includes(name)) return null;
+    if (!this.atlas.namesWaters) {
+      const km = this.atlas.kmAcross(this.at, name);
+      return { text: km === undefined
+        ? `${cap(the(this.at))} and ${the(name)} share neither a land border nor a body of water.`
+        : `Too far: ${the(name)} is ${km.toLocaleString("en")} km from ${the(this.at)} across the water. ` +
+          `The limit is ${maxKm.toLocaleString("en")} km.` };
+    }
     return { text: `${cap(the(name))} ${isPlural(name) ? "don’t" : "doesn’t"} share a land border with ${the(this.at)}.` };
   }
 
@@ -187,7 +209,7 @@ export class Game {
       return Math.min(d, 2 * Math.PI - d);
     };
     const better = (a, b) => a.steps - b.steps || a.off - b.off;
-    const nextLands = sea ? [...atlas.landings[sea][at], at] : atlas.places[at].borders;
+    const nextLands = sea ? [...atlas.landings[sea][at], at] : atlas.nextTo[at];
     const nextWaters = sea ? [] : atlas.crossings[at];
     const rank = (stepsAfter, open) => {
       const option = (kind, where, stateAt) => (name) => ({
@@ -228,10 +250,12 @@ export class Game {
       return { ok: false, text: no.text, counted: !no.free };
     }
     const result = { ok: true };
+    const { places } = this.atlas;
     if (entry.kind === "water") {
       this.sea = entry.name;
     } else {
       if (this.sea && entry.name !== this.at) result.km = this.atlas.waters[this.sea].km[this.at][entry.name];
+      else if (!this.sea && !places[this.at].borders.includes(entry.name)) result.km = this.atlas.kmAcross(this.at, entry.name);
       this.at = entry.name;
       this.sea = null;
     }
@@ -262,7 +286,7 @@ export function pickRound(atlas, { min = 3, max = 8, random = Math.random } = {}
   for (;;) {
     const start = pick();
     const target = pick();
-    if (start === target || atlas.places[start].borders.includes(target)) continue;
+    if (start === target || atlas.nextTo[start].includes(target)) continue;
     const route = atlas.route({ at: start, sea: null, visited: new Set([start]) }, target);
     if (route && route.length >= min && route.length <= max) return { start, target };
   }

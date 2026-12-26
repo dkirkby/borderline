@@ -215,6 +215,51 @@ def water_label(coast, water, all_land_tree):
     return [round(float(c), 3) for c in (spot if spot else anchor)]
 
 
+def water_middle(g):
+    """Where to put a water's name, and roughly how big it is as a radius in degrees."""
+    edge = shapely.get_coordinates(shapely.segmentize(g.boundary, 0.25))
+    edge = edge[(np.abs(edge[:, 0]) < 179.99) & (np.abs(edge[:, 1]) < 89.9)]  # cuts in the data, not edges
+    best, spot, area = -1, None, 0
+    for p in polys(g):
+        minx, miny, maxx, maxy = p.bounds
+        x, y = np.meshgrid(np.linspace(minx, maxx, 82)[1:-1], np.linspace(miny, maxy, 82)[1:-1])
+        x, y = x.ravel(), y.ravel()
+        inside = shapely.contains_xy(p, x, y)
+        area += (np.cos(np.radians(y[inside])).sum() / len(x)) * (maxx - minx) * (maxy - miny)
+        pts = np.c_[x, y][inside]
+        pts = np.vstack([pts, shapely.get_coordinates(p.representative_point())])
+        reach = np.array([(xyz(pts[k:k + 500]) @ xyz(edge).T).max(axis=1) for k in range(0, len(pts), 500)], dtype=object)
+        reach = np.arccos(np.clip(np.concatenate(reach).astype(float), -1, 1))
+        if reach.max() > best:
+            best, spot = reach.max(), pts[reach.argmax()]
+    size = math.sqrt(area / math.pi)
+    minx, miny, maxx, maxy = g.bounds
+    if maxx - minx > 180:  # crosses the antimeridian, so take the bigger side
+        minx, miny, maxx, maxy = max(polys(g), key=lambda p: p.area).bounds
+    extent = math.hypot((maxx - minx) * math.cos(math.radians((miny + maxy) / 2)), maxy - miny) / 2
+    if size < extent / 10:  # Natural Earth draws a few straits as slivers, so their middle says more than their area
+        spot = ((minx + maxx) / 2, (miny + maxy) / 2)
+    return [round(float(c), 3) for c in spot], round(max(size, extent / 2), 3)
+
+
+def divides(waters):
+    """Lines where two waters meet, as open delta-coded lines."""
+    shapes = list(waters.values())
+    tree = shapely.STRtree(shapes)
+    lines = []
+    for i, g in enumerate(shapes):
+        for j in tree.query(g, predicate="intersects"):
+            if j > i:
+                shared = shapely.intersection(g.boundary, shapes[j].boundary)
+                lines += [s for s in getattr(shared, "geoms", [shared]) if s.geom_type == "LineString"]
+    merged = shapely.line_merge(shapely.MultiLineString(lines)).simplify(SIMPLIFY_DEG)
+    out = []
+    for line in getattr(merged, "geoms", [merged]):
+        q = np.round(np.asarray(line.coords) * 1e4).astype(int)
+        out.append(np.vstack([q[:1], np.diff(q, axis=0)]).ravel().tolist())
+    return out
+
+
 def frame(g):
     """Centre and angular radius of a cap round the main landmass(es)."""
     ps = polys(g)
@@ -292,8 +337,12 @@ def main():
             for b in keys[i + 1:]:
                 d = max(1, round(min_distance_km(P[a], P[b])))
                 dist[w][a][b] = dist[w][b][a] = d
-    waters_out = {w: {"within": within.get(w), "aliases": WATER_ALIASES.get(w, []), "at": labels[w], "km": dist[w]}
-                  for w in waters if touching[w]}
+    waters_out = {}
+    for w in waters:
+        if touching[w]:
+            label, radius = water_middle(waters[w])
+            waters_out[w] = {"within": within.get(w), "aliases": WATER_ALIASES.get(w, []), "label": label, "radius": radius,
+                             "at": labels[w], "km": dist[w]}
     print("waters nobody touches:", [w for w in waters if not touching[w]])
 
     simple = shapely.coverage_simplify(np.array(shapes, dtype=object), SIMPLIFY_DEG)
@@ -321,7 +370,7 @@ def main():
     print(nv, "outline vertices")
     dump = lambda name, d: (OUT / name).write_text(json.dumps(d, ensure_ascii=False, separators=(",", ":")))
     dump("world.json", {"earthKm": EARTH_KM, "places": places_out, "waters": waters_out, "groups": GROUPS})
-    dump("shapes.json", {"outlines": outlines, "coasts": coast_draw})
+    dump("shapes.json", {"outlines": outlines, "coasts": coast_draw, "divides": divides(waters)})
     for f in OUT.iterdir():
         print(f.name, f.stat().st_size)
     print("shortest borders:", sorted(((round(l, 4), *k) for k, l in lengths.items()))[:25])

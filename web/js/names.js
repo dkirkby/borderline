@@ -52,6 +52,28 @@ const AMBIGUOUS = {
 // "X Sea" can be typed as "X", except where X alone suggests something else.
 const NOT_SHORT = new Set(["north", "philippine", "solomon", "timor", "irish", "greenland", "white", "black"]);
 
+// `words` up to and including the one being typed, null if they don't begin like any of `starts`,
+// or "" if nothing is left to add. `next` means the last word typed is finished.
+function nextWord(words, starts, next) {
+  const small = /^(and|the)$/i; // may be left out, as in "Trinidad Tobago"
+  for (const skip of words.some((w) => small.test(w)) ? [false, true] : [false]) {
+    const used = words.map((w, i) => [joined(w), i]).filter(([w]) => !skip || !small.test(w));
+    const whole = used.map(([w]) => w).join("");
+    const typed = starts.find((s) => whole.startsWith(s));
+    if (typed === undefined) continue;
+    let length = 0, finished = false;
+    for (const [w, i] of used) {
+      length += w.length;
+      if (length < typed.length) continue;
+      if (length === typed.length && next) { finished = true; continue; }
+      if (next && !finished) break; // the space came in the middle of this word
+      return words.slice(0, i + 1).join(" ") + (i + 1 < words.length ? " " : "");
+    }
+    if (finished) return "";
+  }
+  return null;
+}
+
 export class NameIndex {
   constructor(world) {
     this.keys = new Map(); // normalized spelling -> { name, kind, members? }
@@ -84,24 +106,45 @@ export class NameIndex {
       const plain = name.match(/^(.+) (Bay|Gulf|Strait)$/); // "Strait of Bass"
       if (plain) add(`${plain[2]} of ${plain[1]}`, entry, true);
     }
+    const spelled = (kind, all) => Object.entries(all).map(([name, { aliases }]) =>
+      ({ kind, spellings: [name, ...aliases].filter((s) => !/^the /i.test(s)).map((s) => s.split(" ")) }));
+    this.spelled = [...spelled("place", world.places), ...spelled("water", world.waters), ...spelled("group", world.groups)];
     this.sounds = [...this.keys].map(([key, entry]) => ({ key, heard: sound(key), entry }));
   }
 
-  // Names that begin with these letters, once there are few enough to show. They come from the
-  // whole world, never just from legal moves, so they save typing without giving answers away.
-  complete(text, kinds = ["place", "water", "group"], limit = 3) {
+  // The next word of any name that begins like `text`, as the text to put in its place. It ends in
+  // a space if more words follow: "no" offers "North ", and "North K" offers "North Korea".
+  // Words shared by several names come first. The rest wait until there are few enough to show.
+  // They come from the whole world, never just from legal moves, so they give no answers away.
+  complete(text, kinds = ["place", "water", "group"], limit = 5) {
     const typed = joined(text);
     if (typed.length < 2) return [];
     const starts = [typed];
     if (typed.startsWith("st")) starts.push("saint" + typed.slice(2)); // "St Lucia"
-    if (typed.startsWith("the")) starts.push(typed.slice(3));
-    const found = new Set();
-    for (const [key, { name, kind }] of this.joined) {
-      if (!kinds.includes(kind) || !starts.some((s) => s && key.startsWith(s))) continue;
-      found.add(name);
-      if (found.size > limit) return [];
+    if (typed.startsWith("the") && typed.length > 3) starts.push(typed.slice(3));
+    const offers = new Map(); // text -> how many names it leads to
+    for (const { kind, spellings } of this.spelled) {
+      if (!kinds.includes(kind)) continue;
+      for (const words of spellings) { // the proper name first, and an alias only if that doesn't fit
+        const offer = nextWord(words, starts, /\s$/.test(text));
+        if (offer === null) continue;
+        if (offer) offers.set(offer, (offers.get(offer) ?? 0) + 1);
+        break;
+      }
     }
-    return [...found].sort();
+    const all = [...offers].sort(([a, n], [b, m]) => m - n || a.localeCompare(b));
+    return (all.length <= limit ? all : all.filter(([, n]) => n > 1).slice(0, limit)).map(([offer]) => offer);
+  }
+
+  // Like `lookup`, for a game that leaves out bodies of water. A name that means, or looks most
+  // like, one of those gives { water: name } rather than being forced onto a country.
+  lookupPlace(text) {
+    const found = this.lookup(text);
+    if (found.match) return found.match.kind === "place" ? found : { water: found.match.name };
+    if (!found.choices) return found;
+    const places = found.choices.filter((name) => this.lookup(name).match.kind === "place");
+    if (!places.length) return { water: found.choices[0] };
+    return places.length > 1 ? { choices: places } : { match: this.lookup(places[0]).match, corrected: true };
   }
 
   // -> { match: { name, kind, members? }, corrected? } | { choices: [name, ...] } | {}

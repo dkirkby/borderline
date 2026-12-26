@@ -228,10 +228,38 @@ export class Globe {
     this.#drawBorders();
   }
 
-  // Fill in and name every country, or go back to showing only visited ones.
-  study(on) {
-    if (on === !!this.studying) return;
+  // Fill in and name every country, or go back to showing only visited ones. With `waters`,
+  // also colour the sea, name every body of water and draw the lines between them.
+  study(on, waters = false) {
+    waters &&= on;
+    if (on === !!this.studying && waters === !!this.seas) return;
+    if (on !== !!this.studying) this.#showAtlas(on);
     this.studying = on;
+    this.seas = waters;
+    this.base.material.uniforms.plaster.value.set(waters ? "#cfe3ee" : "#f3f3f0");
+    if (waters && !this.divides) {
+      this.divides = new THREE.Mesh(outlineGeometry([this.shapes.divides], false), this.#material(LINE, {
+        color: { value: new THREE.Color("#4a86a8") }, opacity: { value: 1 }, width: { value: 1.3 }, pixels: this.shared.pixels,
+      }));
+      this.divides.renderOrder = 1.2; // under the land
+      this.divides.frustumCulled = false;
+      this.earth.add(this.divides);
+    }
+    if (this.divides) this.divides.visible = waters;
+    for (const { mesh } of this.waters.values()) mesh.visible = !waters; // the tint spreads past the lines
+    for (const { label } of this.names) label.remove();
+    const name = (all, kind, shown) => Object.entries(all).filter(([name]) => !shown.has(name)).map(([name, p]) => {
+      const label = this.#label(name, kind, p.label);
+      label.el.dataset.style = "study";
+      label.order = p.radius - 1000; // after the route, biggest first
+      return { label, radius: p.radius };
+    });
+    this.names = [...(on ? name(this.world.places, "place", this.places) : []),
+      ...(waters ? name(this.world.waters, "water", this.waters) : [])];
+    this.#drawBorders();
+  }
+
+  #showAtlas(on) {
     if (on && !this.atlas) {
       const paper = new THREE.Color("#f3f3f0");
       const entries = Object.entries(this.world.places).map(([name, p]) =>
@@ -246,16 +274,6 @@ export class Globe {
       this.atlas.visible = on;
       this.layers[on ? "add" : "remove"](this.atlas.geometry.userData.tiles);
     }
-    for (const { label } of this.names) label.remove();
-    this.names = !on ? [] : Object.entries(this.world.places)
-      .filter(([name]) => !this.places.has(name))
-      .map(([name, p]) => {
-        const label = this.#label(name, "place", p.label);
-        label.el.dataset.style = "study";
-        label.order = p.radius - 1000; // after the route, biggest first
-        return { label, radius: p.radius };
-      });
-    this.#drawBorders();
   }
 
   #drawBorders() {
@@ -541,7 +559,7 @@ export class Globe {
       const xy = this.project(at);
       const style = el.dataset.style;
       const active = style === "active" || style === "hint";
-      const tiny = px < 9;
+      const tiny = px < 9 && !el.classList.contains("water");
       el.hidden = !xy;
       if (!xy) continue;
       el.classList.toggle("tiny", tiny);

@@ -46,6 +46,7 @@ body[data-screen="game"] #title-screen { display: none; }
 .label.quiet[data-style="study"] i { display: none; }
 .label.place[data-style="active"] span { font-size: 21px; font-weight: 600; letter-spacing: .03em; }
 .label.water span { font: italic 15px var(--sea-face); color: var(--sea); }
+.label.water[data-style="study"] span { font-size: 14px; }
 .label.water[data-style="active"] span { font-size: 21px; }
 .label[data-style="hint"] span { font-size: 19px; letter-spacing: .1em; }
 .label i {
@@ -136,6 +137,8 @@ button:disabled { opacity: .65; cursor: default; }
 #suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
 #suggestions:empty { display: none; }
 #suggestions button { padding: 8px 14px; font-weight: 600; box-shadow: 0 2px 8px #22343d26; }
+#suggestions .more::after { content: "…"; }
+#suggestions .picked { border-color: var(--sea); outline: 2px solid var(--sea); }
 #message:has(+ #suggestions:not(:empty)) { display: none; }
 #move-form.compact { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 10px; }
 .compact .ask, .compact .field { display: contents; }
@@ -159,6 +162,9 @@ button:disabled { opacity: .65; cursor: default; }
   #move { left: var(--edge); right: var(--edge); width: auto; transform: none; bottom: max(14px, env(safe-area-inset-bottom)); }
   #view-tools { bottom: calc(var(--panel-height, 50vh) + 10px); }
   .actions button { padding-inline: 13px; }
+  /* one row, so they never cover the map buttons */
+  #suggestions { flex-wrap: nowrap; justify-content: safe center; overflow-x: auto; scrollbar-width: none; padding: 3px; margin: -3px; }
+  #suggestions button { flex: none; padding: 7px 10px; font-size: 16px; }
   #status { gap: 8px; flex-wrap: wrap; }
   .goal { flex: 1; }
   .menu { order: 1; }

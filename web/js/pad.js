@@ -1,5 +1,5 @@
 // A three-row letter pad that stands in for the phone's own keyboard, which would hide half
-// the globe. There is no space bar: names are matched with or without their spaces.
+// the globe. There is no space bar: names are matched without their spaces, and suggestions add them.
 
 const ROWS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
 const REPEAT_AFTER_MS = 400, REPEAT_EVERY_MS = 70;
@@ -25,7 +25,7 @@ export class Pad {
     // A keyboard attached to the phone or tablet still works.
     document.addEventListener("keydown", (e) => {
       if (!this.on || !el.offsetParent || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (/^\p{L}$/u.test(e.key)) this.type(e.key);
+      if (/^\p{L}$/u.test(e.key) || (e.key === " " && !e.target.closest("button, label, input[type=checkbox]"))) this.type(e.key);
       else if (e.key === "Backspace") this.erase();
       else if (e.key === "Enter" && !e.target.closest("button, label")) submit();
       else return;
@@ -46,12 +46,13 @@ export class Pad {
 
   type(letter) {
     const old = this.fresh ? "" : this.input.value;
-    this.#put(old + (old ? letter.toLowerCase() : letter.toUpperCase()));
+    if (letter === " " && (!old || old.endsWith(" "))) return;
+    this.put(old + (old && !old.endsWith(" ") ? letter.toLowerCase() : letter.toUpperCase()));
   }
 
-  erase() { this.#put(this.input.value.slice(0, -1)); }
+  erase() { this.put(this.input.value.trimEnd().slice(0, -1)); }
 
-  #put(value) {
+  put(value) {
     this.fresh = false;
     this.input.value = value;
     this.onchange();

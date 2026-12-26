@@ -5,7 +5,8 @@ import { Atlas, Game, pickRound, the } from "../web/js/rules.js";
 import { NameIndex, normalize } from "../web/js/names.js";
 
 const world = JSON.parse(readFileSync(new URL("../web/data/world.json", import.meta.url)));
-const atlas = new Atlas(world);
+const atlas = new Atlas(world, { waters: true });
+const direct = new Atlas(world); // bodies of water are crossed without naming them
 const names = new NameIndex(world);
 const go = (game, text) => game.move(game.resolve(names.lookup(text).match).entry);
 
@@ -83,7 +84,7 @@ test("water crossings are limited", () => {
   assert.match(r.text, /Too far/);
 });
 
-test("routes returned are legal and as short as promised", () => {
+for (const [rules, atlas] of [["naming waters", new Atlas(world, { waters: true })], ["crossing directly", direct]]) test(`routes are legal and as short as promised, ${rules}`, () => {
   let seed = 7;
   const random = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
   let slowest = 0;
@@ -204,7 +205,7 @@ test("New Zealand is reachable", () => {
   assert.ok(g.best);
 });
 
-test("hints are legal and always arrive", () => {
+for (const [rules, atlas] of [["naming waters", new Atlas(world, { waters: true })], ["crossing directly", direct]]) test(`hints are legal and always arrive, ${rules}`, () => {
   let seed = 11;
   const random = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
   let slowest = 0;
@@ -235,7 +236,7 @@ test("hints prefer countries and fall back to water", () => {
   assert.deepEqual(g.hint(), { name: "Russia", kind: "place" });
 });
 
-test("names work without spaces and complete from a few letters", () => {
+test("names work without spaces", () => {
   for (const [typed, name] of [["southkorea", "South Korea"], ["trinidadandtobago", "Trinidad and Tobago"],
     ["trinidadtobago", "Trinidad and Tobago"], ["stlucia", "Saint Lucia"], ["bayofbengal", "Bay of Bengal"]]) {
     assert.equal(names.lookup(typed).match?.name, names.lookup(name).match.name, typed);
@@ -243,10 +244,50 @@ test("names work without spaces and complete from a few letters", () => {
   for (const name of [...Object.keys(atlas.places), ...Object.keys(atlas.waters)]) {
     assert.equal(names.lookup(name.replace(/[^\p{L}]/gu, "")).match?.name, name);
   }
-  assert.deepEqual(names.complete("and", ["place"]), ["Andorra"]);
-  assert.deepEqual(names.complete("stl", ["place"]), [names.lookup("St Lucia").match.name]);
-  assert.deepEqual(names.complete("c"), []);
-  assert.deepEqual(names.complete("s"), []);
-  assert.deepEqual(names.complete("adri", ["place"]), []);
-  assert.deepEqual(names.complete("adri"), ["Adriatic Sea"]);
+});
+
+test("completion works a word at a time", () => {
+  const land = (text) => names.complete(text, ["place"]);
+  assert.equal(land("no")[0], "North ");
+  assert.equal(names.complete("no")[0], "North ");
+  assert.deepEqual(land("north "), ["North Korea", "North Macedonia"]);
+  assert.deepEqual(land("northk"), ["North Korea"]); // no space needed
+  assert.deepEqual(land("Trinidad "), ["Trinidad and "]);
+  assert.deepEqual(land("trinidadt"), ["Trinidad and Tobago"]);
+  assert.deepEqual(land("niger"), ["Niger", "Nigeria"]);
+  assert.deepEqual(land("st l"), ["Saint Lucia"]);
+  assert.deepEqual(land("and"), ["Andorra"]);
+  for (const nothing of ["", "n", "ma", "xyz", "chad ", "nor "]) assert.deepEqual(land(nothing), [], nothing);
+  assert.deepEqual(land("adri"), []); // waters are left out when they can't be named
+  assert.deepEqual(names.complete("adri"), ["Adriatic "]);
+  assert.deepEqual(names.complete("adriatic "), ["Adriatic Sea"]);
+  for (const text of ["no", "so", "united ", "republic of ", "gulf ", "cook "]) {
+    for (const offer of names.complete(text)) assert.ok(offer.endsWith(" ") || names.lookup(offer).match, offer);
+  }
+});
+
+test("without waters, one move crosses a single body of water", () => {
+  const g = new Game(direct, "United Kingdom", "Tunisia");
+  assert.deepEqual(go(g, "France"), { ok: true, km: 33 });
+  assert.equal(go(g, "Germany").km, undefined); // a land border, though both have coasts
+  assert.equal(g.steps, 2);
+  const no = (from, to) => go(new Game(direct, from, "Mongolia"), to);
+  assert.match(no("Brazil", "Senegal").text, /Too far: Senegal is 1,887 km from Brazil/);
+  assert.match(no("Croatia", "Tunisia").text, /neither a land border nor a body of water/); // Adriatic, then Mediterranean
+  assert.equal(no("Croatia", "Tunisia").counted, true);
+  // exactly the pairs that could be crossed by naming one water, plus land borders
+  for (const [name, { borders }] of Object.entries(world.places)) {
+    const across = atlas.crossings[name].flatMap((w) => atlas.landings[w][name]);
+    assert.deepEqual([...direct.nextTo[name]].sort(), [...new Set([...borders, ...across])].sort());
+    assert.deepEqual(direct.crossings[name], []);
+  }
+});
+
+test("without waters, their names are recognised but not accepted", () => {
+  for (const [typed, water] of [["north sea", "North Sea"], ["english chanel", "English Channel"], ["Atlantic", "Atlantic Ocean"]]) {
+    assert.deepEqual(names.lookupPlace(typed), { water });
+  }
+  assert.equal(names.lookupPlace("Kirgistan").match.name, "Kyrgyzstan");
+  assert.deepEqual(names.lookupPlace("Nigera").choices.sort(), ["Niger", "Nigeria"]);
+  for (const name of Object.keys(world.places)) assert.equal(names.lookupPlace(name).match.name, name);
 });

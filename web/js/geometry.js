@@ -81,11 +81,11 @@ export function atlasGeometry(entries) {
   return g;
 }
 
-export function outlineGeometry(polygons) {
+export function outlineGeometry(polygons, closed = true) {
   const from = [], to = [];
   for (const ring of polygons.flat()) {
     const pts = decode(ring);
-    for (let i = 0; i < pts.length; i++) {
+    for (let i = 0; i < pts.length - (closed ? 0 : 1); i++) {
       const a = pts[i], b = pts[(i + 1) % pts.length];
       // Cuts along the antimeridian and round the pole are not real edges.
       if (Math.abs(a.x) > 179.999 && Math.abs(b.x) > 179.999) continue;
