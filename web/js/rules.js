@@ -8,6 +8,7 @@ const HINT_BUDGET = 3000; // places to try per route when weighing up a hint
 
 // With `waters` on, a crossing is two moves: into a named body of water, then onto land. With it
 // off, a crossing is one move straight to the far coast, over any single body of water.
+// Either way, it can only end somewhere that no chain of land borders leads to from the coast it left.
 export class Atlas {
   constructor(world, { waters = false, maxKm = MAX_CROSSING_KM } = {}) {
     this.namesWaters = waters;
@@ -20,12 +21,28 @@ export class Atlas {
     for (const [w, { km }] of Object.entries(this.waters)) {
       for (const name of Object.keys(km)) this.watersOf[name].push(w);
     }
-    // landings[water][from] = places within range on that water
+    // Places joined by land borders, directly or through others, share a landmass number.
+    this.landmass = {};
+    let count = 0;
+    for (const first of Object.keys(this.places)) {
+      if (first in this.landmass) continue;
+      this.landmass[first] = count;
+      const joined = [first];
+      for (const name of joined) { // grows as it goes
+        for (const next of this.places[name].borders) {
+          if (next in this.landmass) continue;
+          this.landmass[next] = count;
+          joined.push(next);
+        }
+      }
+      count++;
+    }
+    // landings[water][from] = places a crossing of that water can end
     this.landings = {};
     for (const [w, { km }] of Object.entries(this.waters)) {
       this.landings[w] = {};
       for (const [from, row] of Object.entries(km)) {
-        this.landings[w][from] = Object.keys(row).filter((to) => row[to] <= maxKm);
+        this.landings[w][from] = Object.keys(row).filter((to) => row[to] <= maxKm && !this.byLand(from, to));
       }
     }
     // Waters that lead somewhere, which is all a route needs to consider.
@@ -39,6 +56,11 @@ export class Atlas {
       const across = waters ? [] : this.watersOf[name].flatMap((w) => this.landings[w][name]);
       this.nextTo[name] = [...new Set([...borders, ...across])];
     }
+  }
+
+  // Whether land borders alone lead from one place to another, however long the way round.
+  byLand(from, to) {
+    return this.landmass[from] === this.landmass[to];
   }
 
   // Shortest distance from one coast to another over a single body of water, or undefined if they share none.
@@ -179,6 +201,7 @@ export class Game {
       if (name === this.at) return null; // turning back to the coast just left
       const km = waters[this.sea].km[this.at][name];
       if (km === undefined) return { text: `${cap(the(name))} ${has(name)} no coast on ${the(this.sea)}.` };
+      if (this.atlas.byLand(this.at, name)) return { text: overland(this.at, name) };
       if (km > maxKm) {
         return { text: `Too far: ${the(name)} is ${km.toLocaleString("en")} km from ${the(this.at)} across ${the(this.sea)}. ` +
                        `The limit is ${maxKm.toLocaleString("en")} km.` };
@@ -187,6 +210,7 @@ export class Game {
     }
     if (this.atlas.nextTo[this.at].includes(name)) return null;
     if (!this.atlas.namesWaters) {
+      if (this.atlas.byLand(this.at, name)) return { text: overland(this.at, name) };
       const km = this.atlas.kmAcross(this.at, name);
       return { text: km === undefined
         ? `${cap(the(this.at))} and ${the(name)} share neither a land border nor a body of water.`
@@ -296,6 +320,7 @@ export function pickRound(atlas, { min = 3, max = 8, random = Math.random } = {}
 
 const PLURAL = /(Islands|Emirates|States|Netherlands|Philippines|Bahamas|Maldives|Seychelles|Comoros|Grenadines|Territories|Lands)$/;
 const WITH_THE = /(Islands|Emirates|United States|Netherlands|Philippines|Bahamas|Maldives|Seychelles|Comoros|Republic|Kingdom|Lands|Territory|Republic of the Congo|DR Congo|Gambia|Isle of Man|Sea|Ocean|Gulf|Channel|Strait|Passage|Bight|River|Lagoon|Reef|Passages|Skagerrak|Kattegat|Bab-el-Mandeb|Río de la Plata|Bosporus|Dardanelles|Øresund)$/;
+const overland = (from, to) => `You can get from ${the(from)} to ${the(to)} by land, so you can’t cross water between them.`;
 const isPlural = (name) => PLURAL.test(name) && !/^United/.test(name);
 const has = (name) => (isPlural(name) ? "have" : "has");
 export const cap = (s) => s[0].toUpperCase() + s.slice(1);

@@ -79,9 +79,9 @@ function begin(round) {
 function opening() {
   const { atlas, start } = game;
   const borders = atlas.places[start].borders.length > 0;
-  const coast = atlas.namesWaters ? atlas.watersOf[start].length : atlas.nextTo[start].length > atlas.places[start].borders.length;
+  const coast = atlas.namesWaters ? atlas.crossings[start].length : atlas.nextTo[start].length > atlas.places[start].borders.length;
   const sea = atlas.namesWaters ? `a body of water on ${borders ? "its" : "the"} coast`
-    : `${borders ? "one" : "a country"} within ${MAX_CROSSING_KM.toLocaleString("en")} km across the water`;
+    : `${borders ? "one" : "a country"} within ${MAX_CROSSING_KM.toLocaleString("en")} km across the water${borders ? " that you can’t reach by land" : ""}`;
   if (!borders) return `Name ${sea}${atlas.namesWaters ? ` of ${the(start)}` : ` from ${the(start)}`}.`;
   return `Name a country that borders ${the(start)}${coast ? `, or ${sea}` : ""}.`;
 }
@@ -241,7 +241,7 @@ function submit(event) {
   if (fixed) notes.push(fixed.trim());
   if (result.back) notes.push(`You’ve been to ${the(match.name)} before, so that’s a backtrack.`);
   if (match.kind === "water" && game.status === "playing") {
-    notes.push(`Next, land somewhere within ${MAX_CROSSING_KM.toLocaleString("en")} km of ${the(game.at)}.`);
+    notes.push(`Next, land within ${MAX_CROSSING_KM.toLocaleString("en")} km of ${the(game.at)}, somewhere you can’t reach from there by land.`);
   }
   if (result.km) notes.push(`Crossed ${result.km.toLocaleString("en")} km of water.`);
   say(notes.join(" "));
@@ -378,7 +378,7 @@ function toggleMenu(open) {
   $("menu-button").setAttribute("aria-expanded", open);
 }
 
-// Map layers are off until chosen, then remembered on this device.
+// Options start as they are here (off, unless `usual`), then are remembered on this device.
 const remembered = (key, usual = false) => {
   try { return (localStorage.getItem(key) ?? (usual ? "on" : "off")) === "on"; } catch { return usual; }
 };
@@ -396,15 +396,15 @@ function setUpLayers() {
     box.onchange = apply;
     if (box.checked) apply();
   }
-  const option = (id, key, set) => {
+  const option = (id, key, set, usual) => {
     const box = $(id);
-    box.checked = remembered(key);
+    box.checked = remembered(key, usual);
     box.onchange = () => { remember(key, box.checked); set(box.checked); };
     if (box.checked) set(true);
   };
   option("show-clock", "clock", (on) => globe.setSun(on ? sun : null));
   option("show-borders", "borders", (on) => globe.setBorders(on));
-  option("show-waterlines", "waterlines", (on) => globe.setWaterlines(on));
+  option("show-waterlines", "waterlines", (on) => globe.setWaterlines(on), true);
 }
 
 // Whether bodies of water have to be named. A game keeps the rules it started with.

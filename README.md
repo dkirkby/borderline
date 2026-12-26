@@ -12,11 +12,14 @@ No install step is needed. To set up a particular round, add `?from=Chad&to=Mong
 
 ## Rules
 
-- Name a country that shares a land border with yours, or one across a single body of water, at most 1,300 km from
-  coast to coast (shortest distance over that water, on a spherical earth). Each is one step. Change
+- Name a country that shares a land border with yours, or one across a single body of water. Each is one step.
+- You can only cross water to a country that can't be reached by land from yours, through any number of borders. France
+  to the United Kingdom is allowed, but Italy to Tunisia is not, because a chain of borders joins them. (Spain
+  borders Morocco, at Ceuta and Melilla.)
+- A crossing is at most 1,300 km from coast to coast (shortest distance over that water, on a spherical earth). Change
   `MAX_CROSSING_KM` in `web/js/rules.js` to adjust the limit.
 - Waters are split exactly as Natural Earth splits them. Croatia is on the Adriatic Sea and not the Mediterranean, so
-  Croatia to Tunisia is not a single crossing.
+  Croatia to Malta is not a single crossing.
 - Going back somewhere you have already visited is allowed. It costs a step and adds a backtrack.
 - **Hint** outlines a good next move and spells out its name, one letter every 5 seconds (`HINT_LETTER_MS` in
   `web/js/main.js`). If only visited places lead on, it points back to one of them.
@@ -29,7 +32,9 @@ This menu option makes you name each sea you cross. It is off at first. Changing
 restart.
 
 - From land, name a country that shares a land border, or a body of water on your coast. From water, the next move must
-  be land, within the same limit of the coast you left. Entering water is one step and landing is another.
+  be land, within the same limit of the coast you left and not reachable from it by land. Entering water is one step and
+  landing is another.
+- You can always turn back to the coast you left, as a backtrack. From some waters, that is the only way out.
 - If you name a bigger water than the one on your coast, the game says so without counting a miss. "Atlantic" and
   "Pacific" pick the north or south half on your coast.
 - A hint picks a country if one lies on a route within 2 steps of the shortest, otherwise a body of water.
@@ -37,7 +42,7 @@ restart.
 
 ## Map layers
 
-These menu options are off at first and remembered on each device:
+These menu options are remembered on each device. All are off at first except water lines:
 
 - **Satellite texture** shows NASA's Blue Marble imagery (July 2004) in place of the flat country colours.
 - **Terrain relief** shades mountains and valleys from NOAA's ETOPO 2022 elevation model, using the globe's own light.

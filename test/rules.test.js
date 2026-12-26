@@ -46,7 +46,7 @@ test("landlocked countries touch only the Caspian, if any water", () => {
 });
 
 test("moving by land, by sea, and being refused", () => {
-  const g = new Game(atlas, "France", "Tunisia");
+  const g = new Game(atlas, "France", "Malta");
   assert.equal(go(g, "Poland").counted, true);
   assert.equal(g.misses, 1);
   assert.equal(g.steps, 0);
@@ -57,10 +57,13 @@ test("moving by land, by sea, and being refused", () => {
   assert.equal(twice.ok, false);
   assert.equal(twice.counted, false);
   assert.match(go(g, "Portugal").text, /no coast/);
-  const landed = go(g, "Tunisia");
+  const overland = go(g, "Tunisia"); // close by, but Italy is joined to it by land
+  assert.deepEqual([overland.ok, overland.counted], [false, true]);
+  assert.match(overland.text, /from Italy to Tunisia by land/);
+  const landed = go(g, "Malta");
   assert.ok(landed.ok && landed.km < 200);
   assert.equal(g.steps, 3);
-  assert.equal(g.misses, 2);
+  assert.equal(g.misses, 3);
   assert.equal(g.backtracks, 0);
   assert.equal(g.status, "won");
 });
@@ -75,6 +78,25 @@ test("backtracking is allowed, costs a step, and is counted", () => {
   assert.ok(go(g, "Italy").back); // straight back to the coast just left
   assert.ok(go(g, "Adriatic Sea").back);
   assert.deepEqual([g.steps, g.backtracks], [5, 3]);
+});
+
+test("water is only crossed to places land borders don't lead to", () => {
+  const joined = (a, b) => atlas.byLand(a, b);
+  assert.ok(joined("Portugal", "South Africa") && joined("Canada", "Argentina") && joined("Haiti", "Dominican Republic"));
+  assert.ok(!joined("France", "United Kingdom") && !joined("Russia", "United States") && !joined("Cuba", "Haiti"));
+  for (const rules of [atlas, direct]) {
+    for (const [w, rows] of Object.entries(rules.landings)) {
+      for (const [from, tos] of Object.entries(rows)) {
+        for (const to of tos) assert.ok(!joined(from, to) && world.waters[w].km[from][to] <= 1300, `${from}-${to}`);
+      }
+    }
+  }
+  // Every shore of the Adriatic is joined by land, so the only way out is back.
+  const g = new Game(atlas, "Croatia", "Malta");
+  assert.ok(go(g, "Adriatic").ok);
+  assert.match(go(g, "Italy").text, /by land/);
+  assert.deepEqual(g.hint(), { name: "Croatia", kind: "place" });
+  assert.ok(go(g, "Croatia").back);
 });
 
 test("water crossings are limited", () => {
@@ -274,8 +296,9 @@ test("without waters, one move crosses a single body of water", () => {
   assert.equal(g.steps, 2);
   const no = (from, to) => go(new Game(direct, from, "Mongolia"), to);
   assert.match(no("Brazil", "Senegal").text, /Too far: Senegal is 1,887 km from Brazil/);
-  assert.match(no("Croatia", "Tunisia").text, /neither a land border nor a body of water/); // Adriatic, then Mediterranean
-  assert.equal(no("Croatia", "Tunisia").counted, true);
+  assert.match(no("Croatia", "Malta").text, /neither a land border nor a body of water/); // Adriatic, then Mediterranean
+  assert.equal(no("Croatia", "Malta").counted, true);
+  assert.match(no("Italy", "Tunisia").text, /by land/);
   // exactly the pairs that could be crossed by naming one water, plus land borders
   for (const [name, { borders }] of Object.entries(world.places)) {
     const across = atlas.crossings[name].flatMap((w) => atlas.landings[w][name]);
