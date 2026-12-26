@@ -81,12 +81,14 @@ export function atlasGeometry(entries) {
   return g;
 }
 
-// `shores` says which edges are coast, as runs of edges for each ring (see tools/build_data.py).
+// `shores` says which edges are coast, as runs of edges for each ring (see tools/build_data.py). Each
+// edge's "coast" value is 0 on a border, 1 on a coast and 2 round an island with no borders at all.
 export function outlineGeometry(polygons, closed = true, shores = null) {
   const from = [], to = [], coast = [];
   for (const [r, ring] of polygons.flat().entries()) {
     const pts = decode(ring);
-    const wet = shores && coastEdges(shores[r], pts.length);
+    const wet = shores ? coastEdges(shores[r], pts.length) : [];
+    const first = coast.length;
     for (let i = 0; i < pts.length - (closed ? 0 : 1); i++) {
       const a = pts[i], b = pts[(i + 1) % pts.length];
       // Cuts along the antimeridian and round the pole are not real edges.
@@ -98,18 +100,19 @@ export function outlineGeometry(polygons, closed = true, shores = null) {
         const q = toVector(a.x + (b.x - a.x) * k / n, a.y + (b.y - a.y) * k / n);
         from.push(p.x, p.y, p.z);
         to.push(q.x, q.y, q.z);
-        if (shores) coast.push(wet[i]);
+        coast.push(wet[i] ?? 0);
         p = q;
       }
     }
+    if (!coast.includes(0, first)) coast.fill(2, first);
   }
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute([0, -0.5, 0, 1, -0.5, 0, 1, 0.5, 0, 0, 0.5, 0], 3));
   g.setIndex([0, 1, 2, 0, 2, 3]);
   g.setAttribute("from", new THREE.InstancedBufferAttribute(new Float32Array(from), 3));
   g.setAttribute("to", new THREE.InstancedBufferAttribute(new Float32Array(to), 3));
-  if (shores) g.setAttribute("coast", new THREE.InstancedBufferAttribute(new Float32Array(coast), 1));
-  g.userData.coastal = coast.includes(1);
+  g.setAttribute("coast", new THREE.InstancedBufferAttribute(new Float32Array(coast), 1));
+  g.userData.coastal = coast.some((c) => c > 0);
   g.instanceCount = from.length / 3;
   return g;
 }

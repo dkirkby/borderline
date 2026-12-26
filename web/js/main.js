@@ -1,5 +1,5 @@
 import { Atlas, Game, pickRound, the, cap, MAX_CROSSING_KM } from "./rules.js";
-import { NameIndex } from "./names.js";
+import { NameIndex, normalize } from "./names.js";
 import { Pad } from "./pad.js";
 import { Globe, START_HEIGHT } from "./globe.js";
 import { toVector, DEG } from "./geometry.js";
@@ -9,6 +9,7 @@ const $ = (id) => document.getElementById(id);
 const screen = (name) => { document.body.dataset.screen = name; };
 const HINT_LETTER_MS = 5000; // time between letters of a hint
 let world, atlas, names, globe, game, hint, clock, pad; // `atlas` has the rules for the next game, `game.atlas` for this one
+let round; // { start, target } of the latest game, for Restart
 
 async function load() {
   const [data, shapes] = await Promise.all(["world", "shapes"].map(async (f) => {
@@ -36,7 +37,7 @@ async function load() {
 
 // Keep the view centred in the space the panels leave open.
 function measurePanels() {
-  if (document.body.dataset.screen !== "game") return globe.setInsets(0, 0);
+  if (document.body.dataset.screen === "title") return globe.setInsets(0, 0);
   const top = $("status").getBoundingClientRect().bottom;
   const bottom = innerHeight - $("move").getBoundingClientRect().top;
   document.body.style.setProperty("--panel-height", `${bottom}px`);
@@ -49,7 +50,7 @@ function measurePanels() {
 function showTitle() {
   clearHint();
   stopClock();
-  game = null;
+  game = clock = null;
   screen("title");
   globe.clear();
   measurePanels();
@@ -57,13 +58,15 @@ function showTitle() {
   globe.spin(true);
 }
 
-function begin(round) {
-  game = new Game(atlas, round.start, round.target);
+function begin({ start, target }) {
+  round = { start, target };
+  game = new Game(atlas, start, target);
   clearHint();
   screen("game");
   toggleMenu(false);
   globe.spin(false);
   globe.clear();
+  drawTarget();
   globe.showPlace(game.start, "active");
   $("result").hidden = $("study-bar").hidden = true;
   $("move-form").hidden = false;
@@ -101,7 +104,7 @@ function stopClock() {
 const elapsed = () => (clock.end ?? performance.now()) - clock.start;
 
 // Where the sun is on the Earth clock. It stops with the game.
-const sun = () => (game ? { at: sunAt(earthDate(elapsed())), moving: !clock.end } : null);
+const sun = () => (clock ? { at: sunAt(earthDate(elapsed())), moving: !clock.end } : null);
 
 // Whole seconds as 4:07, or 1:04:07 past the hour
 function showTime() {
@@ -126,7 +129,7 @@ function refresh() {
   $("target").textContent = the(game.target);
   $("steps").textContent = game.steps;
   $("misses").textContent = game.misses;
-  $("backtracks").textContent = game.backtracks;
+  $("hints").textContent = game.hints;
   listRoute($("trail"), game.trail);
   $("trail").scrollTop = $("trail").scrollHeight;
   $("prompt").textContent = game.sea
@@ -163,9 +166,16 @@ function lookAtPlayer() {
   globe.flyTo(at, radius);
 }
 
+// Show where the target is, if the player has chosen to see it.
+function drawTarget() {
+  if (!game || game.visited.has(game.target) || hint?.name === game.target) return;
+  if ($("show-target").checked) globe.showPlace(game.target, "target");
+  else globe.hide(game.target);
+}
+
 // ---- hints
 
-// Outline a good next move, then spell its name on the map and in the panel.
+// Outline a good next move, then spell its name on the map, in the panel and in the text box.
 function giveHint() {
   if (hint || game?.status !== "playing") return;
   const move = game.hint();
@@ -173,6 +183,7 @@ function giveHint() {
   if (!move) return say("No hint for this one, sorry.");
   hint = { ...move, shown: 0 };
   $("hint").disabled = true;
+  refresh();
   if (move.kind === "place") globe.showPlace(move.name, "hint");
   else globe.showWater(move.name, game.at, "hint");
   say("");
@@ -193,6 +204,18 @@ function spell() {
   $("hint-text").replaceChildren(
     game.visited.has(hint.name) ? "Go back to: " : hint.kind === "place" ? "Try this country: " : "Try this body of water: ", b);
   $("hint-text").hidden = false;
+  if (hint.shown) fillIn(hint.name, text);
+}
+
+// Put the letters given so far in the text box, up to the next one to find. `text` has "_" for the rest.
+// Someone who has already typed those letters and more keeps what they have.
+function fillIn(name, text) {
+  const next = text.indexOf("_");
+  const given = next < 0 ? name : name.slice(0, next);
+  const box = $("where");
+  if (normalize(box.value).startsWith(normalize(given))) return;
+  pad.put(given);
+  box.setSelectionRange(given.length, given.length);
 }
 
 function clearHint() {
@@ -203,6 +226,7 @@ function clearHint() {
   if (game?.visited.has(hint.name)) globe.settle(hint.name);
   else globe.hide(hint.name);
   hint = null;
+  drawTarget();
 }
 
 // ---- playing
@@ -239,7 +263,6 @@ function submit(event) {
   }
   const notes = [];
   if (fixed) notes.push(fixed.trim());
-  if (result.back) notes.push(`You’ve been to ${the(match.name)} before, so that’s a backtrack.`);
   if (match.kind === "water" && game.status === "playing") {
     notes.push(`Next, land within ${MAX_CROSSING_KM.toLocaleString("en")} km of ${the(game.at)}, somewhere you can’t reach from there by land.`);
   }
@@ -278,6 +301,7 @@ function clearEntry() {
 function suggest() {
   const landOnly = game?.sea || !game?.atlas.namesWaters;
   offer(game ? names.complete($("where").value, landOnly ? ["place"] : undefined) : []);
+  if (hint) measurePanels(); // with no message to replace, the offers make the panel taller
 }
 
 function offer(list) {
@@ -352,15 +376,32 @@ function drawStudy(on) {
   $("study-note").textContent = `Every country${waters ? " and body of water" : ""} on the map. Zoom in to see more names.`;
 }
 
+// Leave the game for a map of every country, with none picked out. The Earth clock carries on.
+function explore() {
+  toggleMenu(false);
+  clearHint();
+  const { at } = world.places[game?.at ?? round.start];
+  game = null;
+  screen("explore");
+  globe.clear();
+  drawStudy(true);
+  $("move-form").hidden = $("result").hidden = true;
+  $("study-bar").hidden = false;
+  say("");
+  offer([]);
+  measurePanels();
+  globe.flyTo(at, 45);
+  $("explore-done").focus({ preventScroll: true });
+}
+
 function finish() {
   stopClock();
   showTime();
   const best = game.best.length;
   const count = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
-  const extras = [game.misses && `${game.misses} ${game.misses === 1 ? "miss" : "misses"}`,
-    game.backtracks && count(game.backtracks, "backtrack"), game.hints && count(game.hints, "hint")].filter(Boolean);
+  const extras = [game.misses && `${game.misses} ${game.misses === 1 ? "miss" : "misses"}`, game.hints && count(game.hints, "hint")].filter(Boolean);
   const tally = `${count(game.steps, "step")} in ${$("time").textContent}` +
-    (extras.length ? `, with ${extras.join(", ").replace(/, ([^,]*)$/, " and $1")}` : "");
+    (extras.length ? `, with ${extras.join(" and ")}` : "");
   const perfect = game.steps === best;
   $("result-title").textContent = `You made it to ${the(game.target)}`;
   $("result-text").textContent = perfect ? `${tally}. That’s the fewest steps possible.` : `${tally}. It can be done in ${best}:`;
@@ -385,14 +426,17 @@ const remembered = (key, usual = false) => {
 const remember = (key, on) => { try { localStorage.setItem(key, on ? "on" : "off"); } catch { /* private window */ } };
 
 function setUpLayers() {
-  for (const name of ["texture", "relief", "lights"]) {
+  for (const [name, layers] of [["terrain", ["texture", "relief"]], ["urban", ["lights"]]]) {
     const box = $(`show-${name}`);
     const apply = async () => {
-      if (await globe.setLayer(name, box.checked)) return remember(name, box.checked);
-      box.checked = false;
-      say("That map layer didn’t load. Check your connection and try again.");
+      for (const layer of layers) {
+        if (await globe.setLayer(layer, box.checked)) continue;
+        box.checked = false;
+        return say("That map layer didn’t load. Check your connection and try again.");
+      }
+      remember(name, box.checked);
     };
-    box.checked = remembered(name);
+    box.checked = remembered(name, layers.some((layer) => remembered(layer))); // these had their own keys once
     box.onchange = apply;
     if (box.checked) apply();
   }
@@ -404,6 +448,10 @@ function setUpLayers() {
   };
   option("show-clock", "clock", (on) => globe.setSun(on ? sun : null));
   option("show-borders", "borders", (on) => globe.setBorders(on));
+  option("show-target", "target", (on) => {
+    drawTarget();
+    if (on && game?.status === "playing") globe.flyToBoth(world.places[game.at], world.places[game.target]);
+  });
   option("show-waterlines", "waterlines", (on) => globe.setWaterlines(on), true);
 }
 
@@ -432,7 +480,9 @@ function setUpRules() {
 
 $("play").onclick = () => begin(firstRound());
 $("next").onclick = () => begin(pickRound(atlas));
-$("again").onclick = $("restart").onclick = () => begin(game);
+$("again").onclick = $("restart").onclick = () => begin(round);
+$("explore").onclick = explore;
+$("explore-done").onclick = () => begin(pickRound(atlas));
 $("study").onclick = () => setStudy(true);
 $("study-done").onclick = () => setStudy(false);
 $("quit").onclick = () => { toggleMenu(false); showTitle(); $("play").focus(); };

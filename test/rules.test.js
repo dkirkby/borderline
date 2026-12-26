@@ -4,6 +4,12 @@ import { readFileSync, existsSync } from "node:fs";
 import { Atlas, Game, pickRound, the } from "../web/js/rules.js";
 import { NameIndex, normalize } from "../web/js/names.js";
 import { earthDate, sunAt } from "../web/js/sun.js";
+import { registerHooks } from "node:module";
+
+// The page maps "three" to its own copy, so do the same here.
+const three = new URL("../web/vendor/three.module.js", import.meta.url).href;
+registerHooks({ resolve: (name, context, next) => (name === "three" ? { url: three, shortCircuit: true } : next(name, context)) });
+const { outlineGeometry } = await import("../web/js/geometry.js");
 
 const world = JSON.parse(readFileSync(new URL("../web/data/world.json", import.meta.url)));
 const atlas = new Atlas(world, { waters: true });
@@ -64,20 +70,18 @@ test("moving by land, by sea, and being refused", () => {
   assert.ok(landed.ok && landed.km < 200);
   assert.equal(g.steps, 3);
   assert.equal(g.misses, 3);
-  assert.equal(g.backtracks, 0);
   assert.equal(g.status, "won");
 });
 
-test("backtracking is allowed, costs a step, and is counted", () => {
+test("going back is a move like any other", () => {
   const g = new Game(atlas, "Italy", "Lesotho");
   go(g, "Vatican City");
   assert.equal(g.status, "playing");
-  assert.deepEqual(go(g, "Italy"), { ok: true, back: true });
-  assert.deepEqual([g.steps, g.backtracks, g.misses], [2, 1, 0]);
+  assert.deepEqual(go(g, "Italy"), { ok: true });
   go(g, "Adriatic Sea");
-  assert.ok(go(g, "Italy").back); // straight back to the coast just left
-  assert.ok(go(g, "Adriatic Sea").back);
-  assert.deepEqual([g.steps, g.backtracks], [5, 3]);
+  assert.ok(go(g, "Italy").ok); // straight back to the coast just left
+  assert.ok(go(g, "Adriatic Sea").ok);
+  assert.deepEqual([g.steps, g.misses], [5, 0]);
 });
 
 test("water is only crossed to places land borders don't lead to", () => {
@@ -96,7 +100,7 @@ test("water is only crossed to places land borders don't lead to", () => {
   assert.ok(go(g, "Adriatic").ok);
   assert.match(go(g, "Italy").text, /by land/);
   assert.deepEqual(g.hint(), { name: "Croatia", kind: "place" });
-  assert.ok(go(g, "Croatia").back);
+  assert.ok(go(g, "Croatia").ok);
 });
 
 test("water crossings are limited", () => {
@@ -357,4 +361,13 @@ test("water lines follow the coast and nothing else", () => {
     assert.equal(shores[name].some((runs) => runs.length > 0), coastal.has(name), name);
   }
   assert.equal(shores.Belgium.flat().length, 2); // one stretch, without the port of Antwerp
+});
+
+test("islands of one country are told apart from shared ones", () => {
+  const { outlines, shores } = JSON.parse(readFileSync(new URL("../web/data/shapes.json", import.meta.url)));
+  const kinds = (name) => new Set(outlineGeometry(outlines[name], true, shores[name]).attributes.coast.array);
+  for (const name of ["Madagascar", "Iceland", "Fiji", "Australia"]) assert.deepEqual([...kinds(name)], [2], name);
+  assert.deepEqual([...kinds("Chad")], [0]);
+  assert.deepEqual([...kinds("Haiti")].sort(), [0, 1, 2]); // a shared island and some small ones of its own
+  assert.deepEqual([...kinds("Russia")].sort(), [0, 1, 2]);
 });

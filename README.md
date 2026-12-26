@@ -20,9 +20,10 @@ No install step is needed. To set up a particular round, add `?from=Chad&to=Mong
   `MAX_CROSSING_KM` in `web/js/rules.js` to adjust the limit.
 - Waters are split exactly as Natural Earth splits them. Croatia is on the Adriatic Sea and not the Mediterranean, so
   Croatia to Malta is not a single crossing.
-- Going back somewhere you have already visited is allowed. It costs a step and adds a backtrack.
+- Going back somewhere you have already visited is a move like any other, and costs a step.
 - **Hint** outlines a good next move and spells out its name, one letter every 5 seconds (`HINT_LETTER_MS` in
-  `web/js/main.js`). If only visited places lead on, it points back to one of them.
+  `web/js/main.js`), which also go in the text box for you to carry on from. If only visited places lead on, it points
+  back to one of them. Hints are counted beside your steps and misses.
 - Naming a real place you can't go to is a miss. Unrecognised or ambiguous names cost nothing.
 - Spelling mistakes are corrected, and the correction is shown.
 
@@ -34,7 +35,7 @@ restart.
 - From land, name a country that shares a land border, or a body of water on your coast. From water, the next move must
   be land, within the same limit of the coast you left and not reachable from it by land. Entering water is one step and
   landing is another.
-- You can always turn back to the coast you left, as a backtrack. From some waters, that is the only way out.
+- You can always turn back to the coast you left. From some waters, that is the only way out.
 - If you name a bigger water than the one on your coast, the game says so without counting a miss. "Atlantic" and
   "Pacific" pick the north or south half on your coast.
 - A hint picks a country if one lies on a route within 2 steps of the shortest, otherwise a body of water.
@@ -44,22 +45,27 @@ restart.
 
 These menu options are remembered on each device. All are off at first except water lines:
 
-- **Satellite texture** shows NASA's Blue Marble imagery (July 2004) in place of the flat country colours.
-- **Terrain relief** shades mountains and valleys from NOAA's ETOPO 2022 elevation model, using the globe's own light.
-- **Urban texture** covers built-up areas, taken from NASA's Black Marble night lights (2016). By day they look like
+- **Terrain** shows NASA's Blue Marble imagery (July 2004) in place of the flat country colours, with mountains and
+  valleys shaded from NOAA's ETOPO 2022 elevation model, using the globe's own light.
+- **Urban** covers built-up areas, taken from NASA's Black Marble night lights (2016). By day they look like
   streets and buildings, in a pattern the game makes up (`web/js/urban.js`). With the Earth clock on, they glow with warm
   light on the night side.
 - **Earth clock** shades the night side of the globe. Each minute of play is a day on earth, starting at midnight UTC on
   1 January 2027, and the sun is where it would really be at that date and time (`web/js/sun.js`).
 - **All borders** draws every country's outline in light gray, without names.
+- **Target** shows and names the country you are heading for.
 - **Water lines** draws rings that drift out from the coasts of the countries you have visited, as on old engraved maps.
-  They show where a country meets the sea, but not which sea. Stretches of land border get none, and the rings stand still
+  They show where a country meets the sea, but not which sea, and take the place of a line along the coast. Stretches of land border get none, and the rings stand still
   on devices set to reduce motion. The idea comes from Olivia Vane's [notebooks on
   waterlines](https://observablehq.com/@oliviafvane/-/collection/watermarks).
 
-Satellite texture, relief and urban texture work alone or together, and only on places you have visited. Only the tiles in view are downloaded.
+Terrain and urban work alone or together, and only on countries that are filled in. Only the tiles in view are downloaded.
 
-After a game, **Study the map** fills in and names every country.
+Borders are drawn between countries and, with water lines off, along coasts. An island that belongs to one country never
+gets an outline, except when a hint points at it.
+
+**Explore** in the menu leaves the game and shows every country with its name, in whatever style is chosen. **Restart**
+goes back to the start of the same game. After a game, **Study the map** does the same with your route picked out.
 
 ## Typing
 
@@ -80,7 +86,7 @@ needed. **Compact letter pad** in the menu turns it off.
 | `web/js/globe.js` | three.js globe, general perspective view, versor drag, zoom, labels |
 | `web/js/sun.js` | Turns game time into a date and the sun's position |
 | `web/js/pad.js` | Letter pad for phones |
-| `web/js/layers.js` | Streams and draws the texture, relief and city light tiles |
+| `web/js/layers.js` | Streams and draws the terrain and city light tiles |
 | `web/js/urban.js` | Makes the pattern of streets and buildings |
 | `web/js/waterlines.js` | Draws the rings along the coasts |
 | `web/js/geometry.js` | Outlines and coasts to meshes on the sphere |

@@ -28,8 +28,10 @@ button { cursor: pointer; }
 
 #globe { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 #globe.dragging { cursor: grabbing; }
-body:not([data-screen="game"]) .in-game { display: none !important; }
-body[data-screen="game"] #title-screen { display: none; }
+body:not([data-screen="game"], [data-screen="explore"]) .in-game { display: none !important; }
+body:is([data-screen="game"], [data-screen="explore"]) #title-screen { display: none; }
+body[data-screen="explore"] :is(.goal, .counts, #recenter, #study-done) { display: none; }
+body:not([data-screen="explore"]) #explore-done { display: none; }
 
 /* map labels */
 #labels { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
@@ -46,6 +48,7 @@ body[data-screen="game"] #title-screen { display: none; }
 .label.place[data-style="study"] span { font-size: 13px; letter-spacing: .02em; }
 .label.quiet[data-style="study"] i { display: none; }
 .label.place[data-style="active"] span { font-size: 21px; font-weight: 600; letter-spacing: .03em; }
+.label.place[data-style="target"] span { font-size: 17px; font-weight: 600; letter-spacing: .03em; }
 .label.water span { font: italic 15px var(--sea-face); color: var(--sea); }
 .label.water.night span { color: #b9def2; }
 .label.water[data-style="study"] span { font-size: 14px; }
@@ -93,7 +96,7 @@ button.primary:hover { background: #38505c; }
 button:disabled { opacity: .65; cursor: default; }
 .round { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 50%; }
 .round svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-.menu { position: relative; }
+.menu { position: relative; margin-left: auto; }
 #menu {
   position: absolute; right: 0; top: 52px; width: 218px; padding: 6px; border-radius: 10px; z-index: 2;
   background: var(--panel); border: 1px solid var(--line); box-shadow: 0 8px 24px #22343d26; pointer-events: auto;

@@ -125,9 +125,11 @@ const WATER = {
 
 const LINE = {
   vertexShader: /* glsl */ `
-    attribute vec3 from; attribute vec3 to;
+    attribute vec3 from; attribute vec3 to; attribute float coast;
     uniform vec2 pixels; uniform float width; varying vec3 vN;
+    uniform float coasts; // which coasts to draw: 0 none, 1 all but those of undivided islands, 2 all
     void main() {
+      if (coast > coasts + 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } // off the screen
       vec4 a = modelMatrix * vec4(from, 1.0), b = modelMatrix * vec4(to, 1.0);
       vec4 ca = projectionMatrix * viewMatrix * a, cb = projectionMatrix * viewMatrix * b;
       vec2 pa = ca.xy / ca.w * pixels, pb = cb.xy / cb.w * pixels;
@@ -164,7 +166,7 @@ export class Globe {
     this.lift = 0;        // view centre above mid-screen, as a fraction of half the height
     this.slide = 0;       // and to the right of it, as a fraction of half the width
     this.shared = { camera: { value: 1 }, pixels: { value: new THREE.Vector2(1, 1) },
-      sunward: { value: new THREE.Vector3() }, clock: { value: 0 }, density: { value: this.renderer.getPixelRatio() } };
+      coasts: { value: 1 }, sunward: { value: new THREE.Vector3() }, clock: { value: 0 }, density: { value: this.renderer.getPixelRatio() } };
     this.places = new Map(); // name -> { fill, line, label }
     this.waters = new Map(); // name -> { mesh, label, from: [place] }
     this.names = [];         // labels for unvisited places while studying: { label, radius }
@@ -215,7 +217,7 @@ export class Globe {
     this.invalidate();
   }
 
-  // style: "active" | "visited" | "hint" (outline only)
+  // style: "active" | "visited" | "target" | "hint" (outline only)
   showPlace(name, style) {
     let item = this.places.get(name);
     if (!item) {
@@ -225,11 +227,11 @@ export class Globe {
       }));
       Object.assign(fill.material, MARK);
       const line = new THREE.Mesh(outlineGeometry(rings, true, this.shapes.shores[name]), this.#material(LINE, {
-        color: { value: new THREE.Color("#22343d") }, opacity: { value: 0 }, width: { value: 1 }, pixels: this.shared.pixels,
+        color: { value: new THREE.Color("#22343d") }, opacity: { value: 0 }, width: { value: 1 }, coasts: { value: 1 }, pixels: this.shared.pixels,
       }));
       // A light line inside the dark one keeps borders clear over satellite texture.
       const core = new THREE.Mesh(line.geometry, this.#material(LINE, {
-        color: { value: new THREE.Color("#fbf7e6") }, opacity: { value: 0 }, width: { value: 1 }, pixels: this.shared.pixels,
+        color: { value: new THREE.Color("#fbf7e6") }, opacity: { value: 0 }, width: { value: 1 }, coasts: line.material.uniforms.coasts, pixels: this.shared.pixels,
       }));
       fill.renderOrder = 2;
       this.earth.add(fill, line, core);
@@ -261,7 +263,7 @@ export class Globe {
     return ok;
   }
 
-  // Draw moving rings in the water along the coasts of filled countries.
+  // Draw moving rings in the water along the coasts of filled countries, in place of a line on the coast.
   setWaterlines(on) {
     this.waterlinesOn = on;
     this.invalidate();
@@ -291,7 +293,7 @@ export class Globe {
     this.base.material.uniforms.plaster.value.set(waters ? "#cfe3ee" : "#f3f3f0");
     if (waters && !this.divides) {
       this.divides = new THREE.Mesh(outlineGeometry([this.shapes.divides], false), this.#material(LINE, {
-        color: { value: new THREE.Color("#4a86a8") }, opacity: { value: 1 }, width: { value: 1.3 }, pixels: this.shared.pixels,
+        color: { value: new THREE.Color("#4a86a8") }, opacity: { value: 1 }, width: { value: 1.3 }, coasts: this.shared.coasts, pixels: this.shared.pixels,
       }));
       this.divides.renderOrder = 1.2; // under the land
       this.divides.frustumCulled = false;
@@ -335,7 +337,7 @@ export class Globe {
       const all = outlineGeometry(names.flatMap((n) => this.shapes.outlines[n]), true, names.flatMap((n) => this.shapes.shores[n]));
       const line = () => {
         const mesh = new THREE.Mesh(all, this.#material(LINE, {
-          color: { value: new THREE.Color() }, opacity: { value: 1 }, width: { value: 1 }, pixels: this.shared.pixels,
+          color: { value: new THREE.Color() }, opacity: { value: 1 }, width: { value: 1 }, coasts: this.shared.coasts, pixels: this.shared.pixels,
         }));
         mesh.frustumCulled = false;
         this.earth.add(mesh);
@@ -565,7 +567,9 @@ export class Globe {
     const close = Math.min(1, Math.max(0, 1.4 - this.height));
     const heavy = 1.5 + 1.1 * close;
     const textured = this.layers.layers.texture.on;
+    this.shared.coasts.value = this.waterlinesOn ? 0 : 1;
     for (const p of this.places.values()) {
+      p.line.material.uniforms.coasts.value = p.style === "hint" ? 2 : this.shared.coasts.value; // a hint is only an outline
       const width = p.style === "active" ? heavy : p.style === "hint" ? heavy * 0.7 : 1;
       p.core.visible = textured && p.filled;
       const inner = p.style === "active" ? 0.9 + 1.5 * close : 0.7;
@@ -640,7 +644,7 @@ export class Globe {
       const clash = taken.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1]);
       const cramped = !tiny && px < w * 0.3;
       const minor = style === "study" && px < 2.5; // specks wait until you zoom in
-      const show = active || (!clash && !cramped && !minor);
+      const show = active || (!clash && (style === "target" || (!cramped && !minor)));
       el.classList.toggle("quiet", !show);
       if (show) taken.push(box);
       el.style.transform = `translate(${xy[0].toFixed(1)}px, ${xy[1].toFixed(1)}px)`;

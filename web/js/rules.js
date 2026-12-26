@@ -100,7 +100,7 @@ export class Atlas {
     return dist;
   }
 
-  // Fewest-step route with no backtracking. Returns null if there is
+  // Fewest-step route that visits nowhere twice. Returns null if there is
   // none, or undefined if the search was cut short without an answer.
   // `state` is { at, sea, visited }: `at` is the last land, `sea` the water the player is in (or null).
   //
@@ -166,7 +166,6 @@ export class Game {
     this.steps = 0;
     this.misses = 0;
     this.hints = 0;
-    this.backtracks = 0;
     this.status = "playing"; // playing | won
     this.best = atlas.route(this, target);
   }
@@ -265,7 +264,7 @@ export class Game {
     return { name: pick.name, kind: pick.kind };
   }
 
-  // -> { ok: true, km?, back? } or { ok: false, text, counted }
+  // -> { ok: true, km? } or { ok: false, text, counted }
   move(entry) {
     if (this.status !== "playing") return { ok: false, text: "This round is over.", counted: false };
     const no = this.objection(entry);
@@ -282,10 +281,6 @@ export class Game {
       else if (!this.sea && !places[this.at].borders.includes(entry.name)) result.km = this.atlas.kmAcross(this.at, entry.name);
       this.at = entry.name;
       this.sea = null;
-    }
-    if (this.visited.has(entry.name)) {
-      result.back = true;
-      this.backtracks++;
     }
     this.visited.add(entry.name);
     this.trail.push({ name: entry.name, kind: entry.kind });
