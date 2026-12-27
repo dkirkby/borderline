@@ -4,7 +4,16 @@ export const MAX_CROSSING_KM = 1300;
 
 // A hint may name a country on a route up to this many steps longer than the best one.
 const HINT_DETOUR = 2;
-const HINT_BUDGET = 3000; // places to try per route when weighing up a hint
+
+// Landmasses with more than one country, each by one of its countries. Places joined by a chain of land
+// borders count as one landmass here, so Afro-Eurasia runs on through Borneo and New Guinea.
+const LANDMASSES = {
+  Egypt: { name: "Afro-Eurasia", about: "Africa, Asia and Europe", continent: true },
+  Panama: { name: "the Americas", continent: true },
+  Haiti: { name: "Hispaniola" },
+  Ireland: { name: "Great Britain and Ireland" },
+  "Saint Martin": { name: "the island of Saint Martin" },
+};
 
 // Whether `water` is commonly thought of as part of the water or group called `bigger`.
 export function isWithin({ waters, groups }, water, bigger) {
@@ -17,7 +26,8 @@ export function isWithin({ waters, groups }, water, bigger) {
 
 // With `waters` on, a crossing is two moves: into a named body of water, then onto land. With it
 // off, a crossing is one move straight to the far coast, over any single body of water.
-// Either way, it can only end somewhere that no chain of land borders leads to from the coast it left.
+// Either way, it can only end somewhere that no chain of land borders leads to from the coast it left,
+// and once off a landmass, the only way back onto it is at the country the player left it from.
 export class Atlas {
   constructor(world, { waters = false, maxKm = MAX_CROSSING_KM } = {}) {
     this.namesWaters = waters;
@@ -46,6 +56,8 @@ export class Atlas {
       }
       count++;
     }
+    this.landmassInfo = {}; // number -> { name, about?, continent? }, for those with more than one country
+    for (const [name, info] of Object.entries(LANDMASSES)) this.landmassInfo[this.landmass[name]] = info;
     // landings[water][from] = places a crossing of that water can end
     this.landings = {};
     for (const [w, { km }] of Object.entries(this.waters)) {
@@ -59,11 +71,12 @@ export class Atlas {
     for (const name of Object.keys(this.places)) {
       this.crossings[name] = !waters ? [] : this.watersOf[name].filter((w) => this.landings[w][name].length);
     }
-    // Places one move away without naming any water.
+    // Places one move away without naming any water, and those of them that take a crossing.
     this.nextTo = {};
+    this.across = {};
     for (const [name, { borders }] of Object.entries(this.places)) {
-      const across = waters ? [] : this.watersOf[name].flatMap((w) => this.landings[w][name]);
-      this.nextTo[name] = [...new Set([...borders, ...across])];
+      this.across[name] = waters ? [] : [...new Set(this.watersOf[name].flatMap((w) => this.landings[w][name]))];
+      this.nextTo[name] = [...borders, ...this.across[name]];
     }
   }
 
@@ -78,79 +91,83 @@ export class Atlas {
     return all.length ? Math.min(...all) : undefined;
   }
 
-  // Steps to `target` from everywhere, ignoring that waters get used up. This never
-  // overestimates, so it can guide the real search below.
-  stepsTo(target, visited) {
-    const dist = { [target]: 0 };
-    const levels = [[target]];
-    for (let d = 0; d < levels.length; d++) {
-      for (const place of levels[d] ?? []) {
-        if (dist[place] !== d) continue;
-        const reach = (to, cost) => {
-          if (visited.has(to) || dist[to] <= d + cost) return;
-          dist[to] = d + cost;
-          (levels[d + cost] ??= []).push(to);
-        };
-        for (const to of this.nextTo[place]) reach(to, 1);
-        for (const w of this.crossings[place]) {
-          if (!visited.has(w)) for (const to of this.landings[w][place]) reach(to, 2);
-        }
-      }
-    }
-    return dist;
+  // The landmasses left behind after crossing water, or null if the crossing is not allowed.
+  // `left` lists the country each one was left from, oldest first. Going back to one of those picks up
+  // from there as if the player had never gone on.
+  cross(left, from, to) {
+    const back = left.indexOf(to);
+    if (back >= 0) return left.slice(0, back);
+    return left.some((name) => this.byLand(name, to)) ? null : [...left, from];
   }
 
-  // Fewest-step route that visits nowhere twice. Returns null if there is
-  // none, or undefined if the search was cut short without an answer.
-  // `state` is { at, sea, visited }: `at` is the last land, `sea` the water the player is in (or null).
-  //
-  // Waters are used up as they are crossed, so arriving somewhere cheaply but with an
-  // ocean spent is not always best. Each place keeps every arrival that is not beaten
-  // on both steps and waters used.
-  route(state, target, budget = 20000) {
-    const { at, sea, visited } = state;
-    const blocked = new Set(visited);
-    blocked.delete(at); // where the player is standing is still a valid place to leave from
-    const togo = this.stepsTo(target, blocked);
-    const seen = new Map(); // place -> arrivals kept, as { steps, used }
-    const queue = []; // queue[estimated total steps] = nodes
-    const add = (prev, place, via, cost) => {
-      if (visited.has(place) || togo[place] === undefined) return;
-      const steps = prev.steps + cost;
-      const used = via ? [...prev.used, via] : prev.used;
-      (queue[steps + togo[place]] ??= []).push({ place, via, prev, steps, used });
+  // Every sensible move from a state, as the state it leads to plus the `name` to give for it.
+  // A state is { at, sea, left }: `at` is the last land, `sea` the water the player is in (or null).
+  moves({ at, sea = null, left = [] }) {
+    const out = [];
+    const land = (to) => {
+      const after = this.cross(left, at, to);
+      if (after) out.push({ name: to, at: to, sea: null, left: after });
     };
-    const root = { place: at, via: null, prev: null, steps: 0, used: [] };
-    if (sea) for (const to of this.landings[sea][at]) add(root, to, null, 1);
-    else if (togo[at] !== undefined) queue[togo[at]] = [root];
+    if (sea) {
+      this.landings[sea][at].forEach(land);
+      out.push({ name: at, at, sea: null, left });
+      return out;
+    }
+    for (const to of this.places[at].borders) out.push({ name: to, at: to, sea: null, left });
+    this.across[at].forEach(land);
+    for (const w of this.crossings[at]) out.push({ name: w, at, sea: w, left });
+    return out;
+  }
 
-    for (let total = 0; total < queue.length; total++) {
-      const level = queue[total] ?? [];
-      while (level.length) {
-        const node = level.pop();
-        if (node.place === target) return this.#unwind(node);
-        const kept = seen.get(node.place) ?? [];
-        if (kept.some((k) => k.steps <= node.steps && k.used.every((w) => node.used.includes(w)))) continue;
-        if (--budget < 0) return undefined;
-        kept.push(node);
-        seen.set(node.place, kept);
-        for (const to of this.nextTo[node.place]) add(node, to, null, 1);
-        for (const w of this.crossings[node.place]) {
-          if (visited.has(w) || node.used.includes(w)) continue;
-          for (const to of this.landings[w][node.place]) add(node, to, w, 2);
+  // Steps to `target` from every place, if nothing had been left behind yet. No state is ever closer than this.
+  stepsTo(target) {
+    const togo = { [target]: 0 };
+    const queue = [target];
+    const reach = (from, to, cost) => {
+      if (togo[to] <= togo[from] + cost) return;
+      togo[to] = togo[from] + cost;
+      queue.push(to);
+    };
+    for (const place of queue) { // grows as it goes
+      for (const to of this.places[place].borders) reach(place, to, 1);
+      // Leaving the target's landmass never helps, since the way back is where it was left.
+      const cross = (to, cost) => { if (this.byLand(place, target) || !this.byLand(to, target)) reach(place, to, cost); };
+      for (const to of this.across[place]) cross(to, 1);
+      for (const w of this.crossings[place]) for (const to of this.landings[w][place]) cross(to, 2);
+    }
+    return togo;
+  }
+
+  // Fewest-step route from a state, as the names to give, or null if there is none that stays out of `avoid`.
+  // With `togo` from stepsTo, it looks only for routes of up to `limit` steps, which is much quicker.
+  route(state, target, { avoid = new Set(), togo = {}, limit = Infinity } = {}) {
+    const { left: before = [] } = state;
+    // States with the same key have the same ways on. Of the landmasses left along the way, only those with
+    // several countries matter, since the shortest route never goes back to somewhere it has been.
+    const behind = (left) => left.map((name, i) =>
+      (name === before[i] ? name : this.landmassInfo[this.landmass[name]]?.name ?? "")).filter(Boolean).join("|");
+    const seen = {}; // what is left behind -> names got to like that
+    const queue = [{ at: state.at, sea: state.sea, left: before, behind: behind(before), steps: 0 }];
+    (seen[queue[0].behind] = new Set()).add(state.sea ? `${state.sea}|${state.at}` : state.at);
+    for (const node of queue) { // grows as it goes
+      for (const next of this.moves(node)) {
+        next.steps = node.steps + 1;
+        if (avoid.has(next.name) || next.steps + (togo[next.at] ?? 0) - (next.sea ? 1 : 0) > limit) continue;
+        next.behind = next.left === node.left ? node.behind : behind(next.left);
+        const got = seen[next.behind] ??= new Set();
+        const k = next.sea ? `${next.sea}|${next.at}` : next.at;
+        if (got.has(k)) continue;
+        got.add(k);
+        next.prev = node;
+        if (next.at === target && !next.sea) {
+          const out = [];
+          for (let n = next; n.prev; n = n.prev) out.unshift(n.name);
+          return out;
         }
+        queue.push(next);
       }
     }
     return null;
-  }
-
-  #unwind(node) {
-    const out = [];
-    for (let n = node; n?.prev; n = n.prev) {
-      out.unshift(n.place);
-      if (n.via) out.unshift(n.via);
-    }
-    return out;
   }
 }
 
@@ -161,6 +178,7 @@ export class Game {
     this.target = target;
     this.at = start;       // last land stood on
     this.sea = null;       // water the player is currently in
+    this.left = [];        // the country each landmass left behind was left from, oldest first
     this.visited = new Set([start]);
     this.trail = [{ name: start, kind: "place" }];
     this.steps = 0;
@@ -205,9 +223,10 @@ export class Game {
         return { text: `Too far: ${the(name)} is ${km.toLocaleString("en")} km from ${the(this.at)} across ${the(this.sea)}. ` +
                        `The limit is ${maxKm.toLocaleString("en")} km.` };
       }
-      return null;
+      return this.#noReturn(name);
     }
-    if (this.atlas.nextTo[this.at].includes(name)) return null;
+    if (this.atlas.places[this.at].borders.includes(name)) return null;
+    if (this.atlas.nextTo[this.at].includes(name)) return this.#noReturn(name);
     if (!this.atlas.namesWaters) {
       if (this.atlas.byLand(this.at, name)) return { text: this.#overland(this.at, name) };
       const km = this.atlas.kmAcross(this.at, name);
@@ -219,6 +238,25 @@ export class Game {
     return { text: `${cap(the(name))} ${isPlural(name) ? "don’t" : "doesn’t"} share a land border with ${the(this.at)}.` };
   }
 
+  // Why a landmass left behind can't be returned to at `name`, or null if it can or was never left.
+  #noReturn(name) {
+    const { atlas, left, at } = this;
+    if (atlas.cross(left, at, name)) return null;
+    const exit = left.find((l) => atlas.byLand(l, name));
+    return { text: `You left ${atlas.landmassInfo[atlas.landmass[name]].name} from ${the(exit)}, so you can only return to it there.` };
+  }
+
+  // What to warn the player of before a move that takes them off a landmass and onto an island, or null.
+  // Nothing is lost by going back the way they came, or by arriving.
+  caution({ name, kind }) {
+    const { atlas, at, left, target } = this;
+    if (kind !== "place" || name === target || atlas.byLand(at, name) || this.objection({ name, kind })) return null;
+    const leaving = atlas.landmassInfo[atlas.landmass[at]];
+    if (!leaving || left.includes(name) || atlas.landmassInfo[atlas.landmass[name]]?.continent) return null;
+    return `Going to ${the(name)} takes you off ${leaving.name}${leaving.about ? ` (${leaving.about})` : ""}. ` +
+      `From there, you can only continue to a different landmass, or go back to ${the(at)}.`;
+  }
+
   // Why water can't be crossed between two places on the same landmass. From the sea, the two may well be neighbors.
   #overland(from, to) {
     return this.atlas.places[from].borders.includes(to)
@@ -226,49 +264,33 @@ export class Game {
       : `You can get from ${the(from)} to ${the(to)} by land, but they do not share a land border.`;
   }
 
-  // A good next move, as { name, kind }, or null. Prefers a country, and suggests water only
-  // when every bordering country is a dead end or takes the player well out of their way.
-  // If the only way on is back through somewhere already visited, it suggests that instead.
+  // A good next move, as { name, kind }, or null. Prefers a country the player has not been to, and
+  // suggests water, or going back, only when every such country is well out of their way.
   hint() {
     if (this.status !== "playing") return null;
-    const { atlas, at, sea, visited, target } = this;
+    const { atlas, at, visited, target } = this;
     const goal = atlas.places[target].at;
     const here = atlas.places[at].at;
     const off = (point) => { // angle between the way to `point` and the way to the target
       const d = Math.abs(bearing(here, point) - bearing(here, goal));
       return Math.min(d, 2 * Math.PI - d);
     };
-    const better = (a, b) => a.steps - b.steps || a.off - b.off;
-    const nextLands = sea ? [...atlas.landings[sea][at], at] : atlas.nextTo[at];
-    const nextWaters = sea ? [] : atlas.crossings[at];
-    const rank = (stepsAfter, open) => {
-      const option = (kind, where, stateAt) => (name) => ({
-        name, kind, off: off(where(name)), steps: name === target ? 1 : 1 + stepsAfter(stateAt(name), name),
-      });
-      return [
-        nextLands.filter(open).map(option("place", (n) => atlas.places[n].at, (n) => ({ at: n, sea: null }))).sort(better),
-        nextWaters.filter(open).map(option("water", (n) => atlas.waters[n].at[at], (n) => ({ at, sea: n }))).sort(better),
-      ];
-    };
-    let lands = [], waters = [];
-    if (atlas.route(this, target, HINT_BUDGET)) {
-      [lands, waters] = rank(
-        (state, name) => atlas.route({ ...state, visited: new Set([...visited, name]) }, target, HINT_BUDGET)?.length ?? Infinity,
-        (name) => !visited.has(name));
-    }
-    let best = Math.min(lands[0]?.steps ?? Infinity, waters[0]?.steps ?? Infinity);
-    if (best === Infinity) { // backtracking needed: head straight for the target
-      const togo = atlas.stepsTo(target, new Set());
-      const landing = (w) => 1 + Math.min(...atlas.landings[w][at].map((n) => togo[n] ?? Infinity));
-      [lands, waters] = rank((state) => (state.sea ? landing(state.sea) : togo[state.at] ?? Infinity), () => true);
-      best = Math.min(lands[0]?.steps ?? Infinity, waters[0]?.steps ?? Infinity);
-      if (best === Infinity) return null;
-      lands = lands.filter((l) => l.steps === best);
-    }
-    const [land] = lands, [water] = waters;
+    const togo = atlas.stepsTo(target);
+    const most = (atlas.route(this, target)?.length ?? -Infinity) + HINT_DETOUR;
+    const stepsVia = (next, avoid) =>
+      1 + (next.name === target ? 0 : atlas.route(next, target, { avoid, togo, limit: most - 1 })?.length ?? Infinity);
+    const options = atlas.moves(this).map((next) => ({
+      next,
+      name: next.name,
+      kind: next.sea ? "water" : "place",
+      steps: stepsVia(next),
+      off: off(next.sea ? atlas.waters[next.sea].at[at] : atlas.places[next.at].at),
+      again: visited.has(next.name), // been there
+    })).filter((o) => o.steps < Infinity).sort((a, b) => a.steps - b.steps || a.again - b.again || a.off - b.off);
+    if (!options.length) return null;
     this.hints++;
-    const pick = land && land.steps <= best + HINT_DETOUR ? land : water;
-    return { name: pick.name, kind: pick.kind };
+    const { name, kind } = options.find((o) => o.kind === "place" && !o.again && stepsVia(o.next, visited) <= most) ?? options[0];
+    return { name, kind };
   }
 
   // -> { ok: true, km? } or { ok: false, text, counted }
@@ -284,6 +306,7 @@ export class Game {
     if (entry.kind === "water") {
       this.sea = entry.name;
     } else {
+      if (!this.atlas.byLand(this.at, entry.name)) this.left = this.atlas.cross(this.left, this.at, entry.name);
       if (this.sea && entry.name !== this.at) result.km = this.atlas.waters[this.sea].km[this.at][entry.name];
       else if (!this.sea && !places[this.at].borders.includes(entry.name)) result.km = this.atlas.kmAcross(this.at, entry.name);
       this.at = entry.name;
@@ -306,14 +329,14 @@ function bearing([lon0, lat0], [lon1, lat1]) {
 }
 
 // Pick a start and a non-adjacent target whose best route has a sensible length.
-export function pickRound(atlas, { min = 3, max = 8, random = Math.random } = {}) {
+export function pickRound(atlas, { min = 3, max = 12, random = Math.random } = {}) {
   const pool = Object.keys(atlas.places).filter((n) => atlas.places[n].target);
   const pick = () => pool[Math.floor(random() * pool.length)];
   for (;;) {
     const start = pick();
     const target = pick();
     if (start === target || atlas.nextTo[start].includes(target)) continue;
-    const route = atlas.route({ at: start, sea: null, visited: new Set([start]) }, target);
+    const route = atlas.route({ at: start }, target);
     if (route && route.length >= min && route.length <= max) return { start, target };
   }
 }

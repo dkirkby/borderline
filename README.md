@@ -2,7 +2,7 @@
 
 **Play it at <https://dkirkby.github.io/borderline/>**
 
-Get from one country to another by naming neighbours and hopping across seas, on a globe that only shows where you have been.
+Get from one country to another by naming neighbours and hopping across seas.
 
 ## Run it locally
 
@@ -16,14 +16,19 @@ No install step is needed. To set up a particular round, add `?from=Chad&to=Mong
 - You can only cross water to a country that can't be reached by land from yours, through any number of borders. France
   to the United Kingdom is allowed, but Italy to Tunisia is not, because a chain of borders joins them. (Spain
   borders Morocco, at Ceuta and Melilla.)
+- Once you leave a landmass by water, you can only come back to it at the country you left, so an island is no short cut
+  round a land route: from Turkey you can go to Malta, but not on to France. A landmass here is everything joined by land
+  borders. Going back undoes the crossing, as if you had never left.
+- Before you go to an island that way, the game says what it closes off and asks you to confirm. Cancelling costs nothing.
 - A crossing is at most 1,300 km from coast to coast (shortest distance over that water, on a spherical earth). Change
   `MAX_CROSSING_KM` in `web/js/rules.js` to adjust the limit.
 - Waters are split exactly as Natural Earth splits them. Croatia is on the Adriatic Sea and not the Mediterranean, so
   Croatia to Malta is not a single crossing.
+- The game picks pairs whose shortest route is 3 to 12 steps (`pickRound` in `web/js/rules.js`). A pair set in the address can be any length.
 - Going back somewhere you have already visited is a move like any other, and costs a step.
 - **Hint** outlines a good next move and spells out its name, one letter every 5 seconds (`HINT_LETTER_MS` in
-  `web/js/main.js`), which also go in the text box for you to carry on from. If only visited places lead on, it points
-  back to one of them. Hints are counted beside your steps and misses.
+  `web/js/main.js`), which also go in the text box for you to carry on from. If going back is
+  the best way on, it says so. Hints are counted beside your steps and misses.
 - Naming a real place you can't go to is a miss. Unrecognised or ambiguous names cost nothing.
 - Spelling mistakes are corrected, and the correction is shown.
 
@@ -34,7 +39,7 @@ restart.
 
 - From land, name a country that shares a land border, or a body of water on your coast. From water, the next move must
   be land, within the same limit of the coast you left and not reachable from it by land. Entering water is one step and
-  landing is another.
+  landing is another. The rule about coming back to a landmass applies here too.
 - You can always turn back to the coast you left. From some waters, that is the only way out.
 - If you name a bigger water than the one on your coast, the game says so without counting a miss. "Atlantic" and
   "Pacific" pick the north or south half on your coast.

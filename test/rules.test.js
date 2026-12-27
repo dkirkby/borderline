@@ -104,6 +104,56 @@ test("water is only crossed to places land borders don't lead to", () => {
   assert.ok(go(g, "Croatia").ok);
 });
 
+test("a landmass can only be returned to where it was left", () => {
+  const land = (name) => ({ name, kind: "place" });
+  const g = new Game(direct, "Turkey", "France");
+  assert.ok(g.best.length === 5 && !g.best.includes("Malta"));
+  assert.ok(go(g, "Malta").ok);
+  const no = go(g, "Italy");
+  assert.deepEqual([no.ok, no.counted], [false, true]);
+  assert.equal(no.text, "You left Afro-Eurasia from Turkey, so you can only return to it there.");
+  assert.deepEqual(g.hint(), land("Turkey"));
+  assert.ok(go(g, "Turkey").ok);
+  assert.ok(go(g, "Greece").ok && go(g, "Malta").ok); // leaving from somewhere else is a fresh start
+  assert.equal(go(g, "Turkey").ok, false);
+  // Going back to where you started from undoes a crossing, and lets you leave again another way.
+  const uk = new Game(direct, "United Kingdom", "Mongolia");
+  for (const name of ["France", "United Kingdom", "Norway", "Sweden"]) assert.ok(go(uk, name).ok, name);
+  assert.equal(go(uk, "Ireland").ok, false);
+  // The rule holds however many islands come between, and when naming waters.
+  const far = new Game(direct, "United States", "Chad");
+  for (const name of ["Cuba", "Jamaica", "Haiti"]) assert.ok(go(far, name).ok, name);
+  assert.match(go(far, "Colombia").text, /^You left the Americas from the United States/);
+  const sea = new Game(atlas, "Greece", "France");
+  for (const name of ["Mediterranean Sea", "Malta", "Mediterranean Sea"]) assert.ok(go(sea, name).ok, name);
+  assert.match(go(sea, "Tunisia").text, /only return to it there/);
+  assert.ok(go(sea, "Greece").ok);
+});
+
+test("the player is warned before leaving a landmass for an island", () => {
+  const warn = (from, to, target = "Chad", rules = direct) => new Game(rules, from, target).caution({ name: to, kind: "place" });
+  assert.equal(warn("Turkey", "Malta"), "Going to Malta takes you off Afro-Eurasia (Africa, Asia and Europe). " +
+    "From there, you can only continue to a different landmass, or go back to Turkey.");
+  assert.match(warn("United States", "Cuba"), /off the Americas\. .* back to the United States\.$/);
+  assert.equal(warn("Turkey", "Greece"), null);        // by land
+  assert.equal(warn("Turkey", "Malta", "Malta"), null); // arriving
+  assert.equal(warn("Russia", "United States"), null); // not an island
+  assert.equal(warn("Cuba", "Jamaica"), null);         // nowhere else on Cuba to go back to
+  assert.equal(warn("Turkey", "Iceland"), null);       // not a legal move
+  const back = new Game(direct, "United Kingdom", "Chad");
+  go(back, "France");
+  assert.equal(back.caution({ name: "United Kingdom", kind: "place" }), null); // going back
+  assert.deepEqual([back.misses, back.steps], [0, 1]);
+  const sea = new Game(atlas, "Greece", "France");
+  assert.equal(sea.caution({ name: "Mediterranean Sea", kind: "water" }), null);
+  go(sea, "Mediterranean Sea");
+  assert.match(sea.caution({ name: "Malta", kind: "place" }), /back to Greece\.$/);
+  // Every landmass with more than one country has a name.
+  const size = {};
+  for (const n of Object.values(direct.landmass)) size[n] = (size[n] ?? 0) + 1;
+  assert.deepEqual(Object.keys(size).filter((n) => size[n] > 1), Object.keys(direct.landmassInfo));
+});
+
 test("water crossings are limited", () => {
   const g = new Game(atlas, "Brazil", "Senegal");
   go(g, "North Atlantic");
@@ -139,7 +189,7 @@ test("hints still arrive after wandering at random", () => {
     const { start, target } = pickRound(atlas, { random });
     const g = new Game(atlas, start, target);
     for (let k = 0; k < 12 && g.status === "playing"; k++) {
-      const next = g.sea ? [...atlas.landings[g.sea][g.at], g.at] : [...atlas.places[g.at].borders, ...atlas.watersOf[g.at]];
+      const next = g.sea ? atlas.moves(g).map((m) => m.name) : [...atlas.places[g.at].borders, ...atlas.watersOf[g.at]];
       const name = next[Math.floor(random() * next.length)];
       assert.ok(g.move({ name, kind: name in world.places ? "place" : "water" }).ok);
     }

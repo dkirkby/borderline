@@ -15,7 +15,7 @@
 
 <section id="title-screen">
   <h1>Borderline</h1>
-  <p>Cross the world one border at a time, on a globe that only shows where you’ve been.</p>
+  <p>Cross the world one border at a time, by land and sea.</p>
   <button id="play" class="primary" disabled>Loading map…</button>
 </section>
 
@@ -93,6 +93,13 @@
       <button id="next" class="primary">New game</button>
       <button id="again">Try this one again</button>
       <button id="study">Study the map</button>
+    </div>
+  </div>
+  <div id="confirm" hidden>
+    <p id="caution" role="alert"></p>
+    <div class="actions">
+      <button id="confirm-go" class="primary"></button>
+      <button id="confirm-cancel">Cancel</button>
     </div>
   </div>
   <div id="pause-bar" class="bar" hidden>

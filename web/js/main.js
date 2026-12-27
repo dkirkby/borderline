@@ -11,6 +11,7 @@ const screen = (name) => { document.body.dataset.screen = name; };
 const HINT_LETTER_MS = 5000; // time between letters of a hint
 let sea, seaNames; // for Seafaring: ports, canals and sea lanes, loaded when first needed
 let world, atlas, names, globe, game, hint, clock, pad; // `atlas` has the rules for the next game, `game.atlas` for this one
+let pending; // a move waiting for the player to confirm it, as { match, fixed }
 let round; // { start, target, seafaring } of the latest game, for Restart
 
 async function fetchData(name) {
@@ -55,6 +56,7 @@ function measurePanels() {
 function showTitle() {
   clearHint();
   stopClock();
+  $("confirm").hidden = true;
   game = clock = null;
   screen("title");
   globe.clear();
@@ -80,7 +82,7 @@ function begin({ start, target }) {
     globe.showPlace(sea.ports[start].place, "visited");
     globe.showPort(start, sea.ports[start].at);
   } else globe.showPlace(game.start, "active");
-  $("result").hidden = $("study-bar").hidden = $("pause-bar").hidden = true;
+  $("result").hidden = $("study-bar").hidden = $("pause-bar").hidden = $("confirm").hidden = true;
   $("move-form").hidden = false;
   clearEntry();
   say(opening());
@@ -124,6 +126,7 @@ const sun = () => (clock ? { at: sunAt(earthDate(elapsed())), moving: !clock.end
 function pause() {
   if (!clock || clock.end || clock.paused) return;
   toggleMenu(false);
+  if (!$("confirm").hidden) cancel();
   clock.paused = performance.now();
   showTime();
   clearInterval(hint?.timer);
@@ -173,7 +176,7 @@ function firstRound() {
   const [start, target] = ["from", "to"].map((k) => names.lookup(q.get(k) ?? "").match);
   if (start?.kind === "place" && target?.kind === "place" && start.name !== target.name) {
     const round = { start: start.name, target: target.name };
-    if (atlas.route({ at: round.start, sea: null, visited: new Set([round.start]) }, round.target)) return round;
+    if (atlas.route({ at: round.start }, round.target)) return round;
   }
   return pickRound(atlas);
 }
@@ -337,6 +340,39 @@ function submit(event) {
   const fixed = found.corrected ? `“${typed}” corrected to ${match.said ?? match.name}. ` : "";
   if (fixed) $("where").value = match.said ?? match.name;
 
+  const caution = game.caution?.(match);
+  if (caution) return ask({ match, fixed }, caution);
+  play(match, fixed);
+}
+
+// Have the player confirm a move that closes off the landmass they are on, before it counts for anything.
+function ask(move, caution) {
+  pending = move;
+  say(move.fixed.trim());
+  offer([]);
+  $("caution").textContent = caution;
+  $("confirm-go").textContent = `Go to ${the(move.match.name)}`;
+  $("move-form").hidden = true;
+  $("confirm").hidden = false;
+  measurePanels();
+  $("confirm-go").focus({ preventScroll: true });
+}
+
+function closeConfirm() {
+  $("confirm").hidden = true;
+  $("move-form").hidden = false;
+}
+
+function cancel() {
+  closeConfirm();
+  clearEntry();
+  say("");
+  measurePanels();
+  focusEntry();
+}
+
+// Make a move. `fixed` says how the spelling was corrected, if it was.
+function play(match, fixed) {
   const from = { at: game.at, sea: game.sea };
   const result = game.move(match);
   if (!result.ok) {
@@ -500,7 +536,7 @@ function explore() {
   screen("explore");
   globe.clear();
   drawStudy(true);
-  $("move-form").hidden = $("result").hidden = true;
+  $("move-form").hidden = $("result").hidden = $("confirm").hidden = true;
   $("study-bar").hidden = false;
   say("");
   offer([]);
@@ -601,7 +637,7 @@ function setUpRules() {
       return measurePanels();
     }
     // Nothing done yet, so switch at once, with a new destination if this one is now too close.
-    begin(atlas.route({ at: game.start, sea: null, visited: new Set([game.start]) }, game.target)?.length >= 3 ? game : pickRound(atlas));
+    begin(atlas.route({ at: game.start }, game.target)?.length >= 3 ? game : pickRound(atlas));
     toggleMenu(true);
     box.focus({ preventScroll: true });
   };
@@ -659,6 +695,8 @@ $("study").onclick = () => setStudy(true);
 $("study-done").onclick = () => setStudy(false);
 $("quit").onclick = () => { toggleMenu(false); showTitle(); $("play").focus(); };
 $("move-form").onsubmit = submit;
+$("confirm-go").onclick = () => { closeConfirm(); play(pending.match, pending.fixed); focusEntry(); };
+$("confirm-cancel").onclick = cancel;
 $("where").oninput = suggest;
 $("where").onkeydown = suggestionKeys;
 $("hint").onclick = giveHint;
@@ -669,7 +707,8 @@ $("zoom-out").onclick = () => globe.zoomBy(1 / 0.6);
 $("menu-button").onclick = () => toggleMenu($("menu").hidden);
 document.addEventListener("pointerdown", (e) => { if (!e.target.closest(".menu")) toggleMenu(false); });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !$("menu").hidden) { toggleMenu(false); $("menu-button").focus(); }
+  if (e.key !== "Escape") return;
+  if (!$("menu").hidden) { toggleMenu(false); $("menu-button").focus(); } else if (!$("confirm").hidden) cancel();
 });
 
 load().catch((err) => {
