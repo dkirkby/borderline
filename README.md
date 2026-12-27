@@ -2,15 +2,19 @@
 
 **Play it at <https://dkirkby.github.io/borderline/>**
 
-Get from one country to another by naming neighbours and hopping across seas.
+Get from one country to another by naming neighbours and hopping across seas. **New game** offers three journeys:
+**Overland**, **Seafaring** and **Around the world**.
 
 ## Run it locally
 
     npm start        # then open http://localhost:8137
 
-No install step is needed. To set up a particular round, add `?from=Chad&to=Mongolia` to the address.
+No install step is needed. To set up a particular first game, add `?from=Chad&to=Mongolia` to the address for Overland,
+`?from=Houston&to=Vancouver` for Seafaring, or `?from=Chad&go=east` (or `west`) for Around the world.
 
 ## Rules
+
+### Overland
 
 - Name a country that shares a land border with yours, or one across a single body of water. Each is one step.
 - You can only cross water to a country that can't be reached by land from yours, through any number of borders. France
@@ -46,20 +50,37 @@ restart.
 - A hint picks a country if one lies on a route within 2 steps of the shortest, otherwise a body of water.
 - **Study the map** also names every body of water and draws the lines between them.
 
+### Around the world
+
+Leave a country and come back to it having gone right round the globe, east or west as told. The rules are those of
+Overland, with "Bodies of water" on or off, except that a landmass can also be entered from the other side once you have
+gone round.
+
+- You finish when you are home with every meridian crossed in the right direction. Going back the other way undoes the
+  meridians it crosses, so the trip counts only if you have gone 360° round in all.
+- The bar at the top shows how far round you are, measured between the middles of countries. On the globe, meridians you
+  have crossed turn red, and a heavier line marks the one you started from.
+- Any of the 199 countries the game starts from can come up, because all of them have a way round in both directions. The
+  shortest take 4 steps (Russia, the United States, Canada, Greenland) and the longest 28 (Lesotho). The United Kingdom
+  takes 7. Just over half take 12 or fewer.
+- Every way round uses the Bering Strait, between Russia and the United States, and the far north between Canada and
+  Europe or Russia. The other oceans are too wide for the 1,300 km limit. Antarctica is only within reach of South
+  America, so it is no way round.
+
 ### Seafaring
 
-This menu option swaps countries for ports: sail from one major port to another, naming only bodies of water.
+Ports take the place of countries here: sail from one major port to another, naming only bodies of water.
 
 - An anchor marks the port you start from, and its country is filled in. Name the body of water it is on, then one that
   adjoins that, and so on. You arrive when you name the water your destination is on.
 - Every country with a coast on a water you have sailed is filled in. There is no distance limit, and going back is a
   move like any other.
+- The "Bodies of water" option makes no difference here.
 - The **Suez Canal** and **Panama Canal** are drawn on the map and count as bodies of water, in this mode only.
 - A ship shows where you are, at the end of a course drawn through the waters you named. Its last stretch can shift when you
   name the next water.
 - Some ports accept more than one water, such as the Yangtze River or the East China Sea for Shanghai.
 - Naming a water that doesn't adjoin yours is a miss. Naming a country, or a bigger water than the one there, costs nothing.
-- With `?from=Houston&to=Vancouver` in the address, the first game is between those ports.
 
 The ports are the 50 busiest by total cargo in the American Association of Port Authorities' 2016 ranking, the newest full
 list found. It leaves out some big Chinese ports, such as Tangshan. Amsterdam is left out here because ships only reach it
@@ -83,7 +104,7 @@ These menu options are remembered on each device. Water lines, All borders and T
   has a dot, except with **Urban** on, when the name sits on the city itself.
 - **Earth clock** shades the night side of the globe. Each minute of play is a day on earth, starting at midnight UTC on
   1 January 2027, and the sun is where it would really be at that date and time (`web/js/sun.js`).
-- **All borders** draws the outline of every country that isn't filled in, coasts included, in light gray without names.
+- **All borders** draws the outline of every country that isn't filled in, coasts included, in a light warm gray without names.
 - **Target** shows and names the country you are heading for.
 
 Terrain and urban work alone or together, and only on countries that are filled in. Only the tiles in view are downloaded.
@@ -122,6 +143,7 @@ needed. **Compact letter pad** in the menu turns it off.
 | `web/js/waterlines.js` | Draws the rings along the coasts |
 | `web/js/geometry.js` | Outlines and coasts to meshes on the sphere |
 | `web/js/main.js` | Connects the game to the page |
+| `web/img/` | Pictures for choosing a game |
 | `test/` | `npm test` |
 
 ## Map data
@@ -147,7 +169,7 @@ between borders on land, such as Bir Tawil between Egypt and Sudan.
 
 ### Ports and sea lanes
 
-`web/data/sea.json` is loaded when Seafaring is first turned on. To rebuild it, after `build_data.py` (about six minutes):
+`web/data/sea.json` is loaded when Seafaring is first chosen. To rebuild it, after `build_data.py` (about six minutes):
 
     .venv/bin/python tools/build_sea.py
 

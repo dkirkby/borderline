@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
-import { Atlas, Game, pickRound, the } from "../web/js/rules.js";
+import { Atlas, Game, pickRound, pickAround, the } from "../web/js/rules.js";
 import { NameIndex, normalize } from "../web/js/names.js";
 import { earthDate, sunAt } from "../web/js/sun.js";
 import { registerHooks } from "node:module";
@@ -312,6 +312,81 @@ test("hints prefer countries and fall back to water", () => {
   const g = new Game(atlas, "Japan", "Mongolia");
   go(g, "Sea of Japan");
   assert.deepEqual(g.hint(), { name: "Russia", kind: "place" });
+});
+
+const round = new Atlas(world, { around: true });
+const roundByWater = new Atlas(world, { waters: true, around: true });
+
+test("there is a way around the world from every country, both ways", () => {
+  const starts = Object.keys(world.places).filter((n) => world.places[n].target);
+  assert.equal(starts.length, 199);
+  for (const start of starts) for (const goal of [1, -1]) {
+    assert.ok(round.route({ at: start }, start, { goal }), `${start} ${goal}`);
+    assert.ok(roundByWater.route({ at: start }, start, { goal }), `${start} ${goal} naming waters`);
+  }
+});
+
+test("countries that share a land border are never on different turns", () => {
+  for (const [name, { borders }] of Object.entries(world.places)) for (const b of borders) assert.equal(round.turnOver(name, b), 0, `${name}-${b}`);
+  assert.equal(round.turnOver("Russia", "United States"), 1); // east over the 180th meridian
+  assert.equal(round.turnOver("United States", "Russia"), -1);
+  assert.equal(round.turnOver("Greenland", "Russia"), 0);
+  assert.equal(direct.turnOver("Russia", "United States"), 0); // counts only on trips around the world
+});
+
+test("around the world from the United Kingdom", () => {
+  const g = new Game(round, "United Kingdom", "United Kingdom", 1);
+  assert.deepEqual(g.best, ["Norway", "Russia", "United States", "Canada", "Greenland", "Iceland", "United Kingdom"]);
+  let before = 0;
+  for (const name of g.best) {
+    assert.equal(g.status, "playing");
+    assert.ok(go(g, name).ok, name);
+    assert.ok(g.degrees > before);
+    before = g.degrees;
+  }
+  assert.equal(g.status, "won");
+  assert.ok(Math.abs(g.degrees - 360) < 1e-9);
+});
+
+test("coming home without going round, or the wrong way round, is not enough", () => {
+  const back = new Game(round, "France", "France", 1);
+  for (const name of ["Germany", "France"]) go(back, name);
+  assert.deepEqual([back.status, back.degrees], ["playing", 0]);
+  const west = new Game(round, "United Kingdom", "United Kingdom", -1);
+  for (const name of west.atlas.route({ at: "United Kingdom" }, "United Kingdom", { goal: 1 })) assert.ok(go(west, name).ok, name);
+  assert.deepEqual([west.status, Math.round(west.degrees)], ["playing", -360]);
+});
+
+test("around the world, a landmass can be returned to only from the other side", () => {
+  const g = new Game(round, "Turkey", "Turkey", 1);
+  assert.ok(go(g, "Malta").ok);
+  assert.equal(go(g, "France").text,
+    "You left Afro-Eurasia from Turkey, so you can only return to it there, or from the other side of the world.");
+  assert.ok(g.hasBeen("Turkey"));
+  for (const name of ["Turkey", "Georgia", "Russia", "United States", "Canada", "Greenland"]) assert.ok(go(g, name).ok, name);
+  assert.ok(!g.hasBeen("Russia")); // not this time round
+  assert.equal(g.caution({ name: "Iceland", kind: "place" }), null); // Greenland is not on a bigger landmass
+  for (const name of ["Iceland", "Norway"]) assert.ok(go(g, name).ok, name);
+});
+
+test("trips around the world can be won by following the hints", () => {
+  let seed = 5;
+  const random = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
+  let slowest = 0;
+  for (const atlas of [round, roundByWater]) for (let i = 0; i < 40; i++) {
+    const { start, target, around } = pickAround(atlas, { random });
+    assert.equal(start, target);
+    const g = new Game(atlas, start, target, around);
+    while (g.status === "playing") {
+      const t = performance.now();
+      const h = g.hint();
+      slowest = Math.max(slowest, performance.now() - t);
+      assert.ok(h && g.move(h).ok, `${start} ${around} at ${g.at}`);
+      assert.ok(g.steps <= g.best.length * 1.5 + 4, `${start} ${around}: ${g.steps} steps, not ${g.best.length}`);
+    }
+    assert.ok(Math.abs(g.degrees - 360) < 1e-9);
+  }
+  assert.ok(slowest < 1000, `slowest hint took ${slowest} ms`);
 });
 
 test("names work without spaces", () => {

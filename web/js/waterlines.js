@@ -113,7 +113,7 @@ export class Waterlines {
     this.spread.frustumCulled = false;
     this.mesh = new THREE.Mesh(square, new THREE.ShaderMaterial({
       vertexShader: sheet.vertexShader, fragmentShader: sheet.glsl + RINGS, transparent: true, depthTest: false, depthWrite: false,
-      uniforms: { ...sheet.uniforms, field: { value: null }, time: { value: 0 }, reach: { value: REACH }, color: { value: new THREE.Color("#2a769d") } },
+      uniforms: { ...sheet.uniforms, field: { value: null }, time: { value: 0 }, reach: { value: REACH }, color: { value: new THREE.Color("#1b78bd") } },
     }));
     this.mesh.renderOrder = 1.3; // over the sea, under the land
     this.mesh.frustumCulled = this.mesh.visible = false;

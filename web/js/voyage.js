@@ -208,6 +208,8 @@ export class Voyage {
     return new Set([this.map.ports[this.start].place, ...this.waters.flatMap((w) => this.map.waters[w].coasts)]);
   }
 
+  hasBeen(name) { return this.visited.has(name); }
+
   // Turn a name covering several waters ("Atlantic") into the one next to this one.
   resolve(entry) {
     if (entry.kind !== "group") return { entry };

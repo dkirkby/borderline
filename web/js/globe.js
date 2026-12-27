@@ -54,6 +54,9 @@ const BASE = {
     uniform mat3 toEarth;
     uniform vec3 plaster;
     uniform vec3 ink;
+    uniform vec3 route;
+    uniform vec2 crossed; // on a trip around the world: the longitude it began at, and degrees covered since, east positive
+    uniform float touring; // 1 on such a trip, else 0
     float gridLine(float value, float width) {
       float d = abs(fract(value - 0.5) - 0.5) / max(width, 1e-7);
       return 1.0 - smoothstep(0.5, 1.5, d);
@@ -67,9 +70,15 @@ const BASE = {
       // derivative of longitude without the jump at 180 degrees
       vec2 dl = vec2(dFdx(e.x) * e.z - dFdx(e.z) * e.x, dFdy(e.x) * e.z - dFdy(e.z) * e.x)
                 / max(dot(e.xz, e.xz), 1e-6);
-      float lines = max(gridLine(lat / 15.0, fwidth(lat) / 15.0) * step(abs(lat), 82.0),
-                        gridLine(lon / 15.0, degrees(length(dl)) / 15.0) * step(abs(lat), 75.0));
+      float perPixel = degrees(length(dl));
+      float meridians = gridLine(lon / 15.0, perPixel / 15.0) * step(abs(lat), 75.0);
+      float lines = max(gridLine(lat / 15.0, fwidth(lat) / 15.0) * step(abs(lat), 82.0), meridians);
       vec3 color = mix(plaster, ink, lines * 0.16);
+      // Meridians the player has crossed, and a heavier one to start and finish at
+      float along = mod((lon - crossed.x) * sign(crossed.y), 360.0);
+      float off = abs(mod(lon - crossed.x + 180.0, 360.0) - 180.0) / max(perPixel, 1e-7);
+      float start = (1.0 - smoothstep(0.7, 1.7, off)) * step(abs(lat), 82.0);
+      color = mix(color, route, touring * max(meridians * step(along + 0.001, abs(crossed.y)) * 0.42, start * 0.75));
       gl_FragColor = vec4(light(color, n), inside);
       if (inside <= 0.0) discard;
     }`,
@@ -182,6 +191,7 @@ export class Globe {
     this.waters = new Map(); // name -> { mesh, label, from: [place] }
     this.ports = new Map();  // name -> label
     this.course = null;      // { line, core, ship, end, before } for Seafaring
+    this.crossed = 0;        // see showCrossed
     this.names = [];         // labels for unvisited places while studying: { label, radius }
     this.fades = new Set();
     this.layers = new Layers(this.shared, SHADING, () => this.invalidate());
@@ -193,6 +203,7 @@ export class Globe {
     this.base = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.#material(BASE, {
       ...sheet, toEarth: { value: new THREE.Matrix3() },
       plaster: { value: new THREE.Color("#f3f3f0") }, ink: { value: new THREE.Color("#31505f") },
+      route: { value: new THREE.Color("#b3362f") }, crossed: { value: new THREE.Vector2() }, touring: { value: 0 },
     }));
     this.base.frustumCulled = false;
     this.scene.add(this.base);
@@ -229,6 +240,7 @@ export class Globe {
     for (const label of this.ports.values()) label.remove();
     this.ports.clear();
     this.showCourse(null);
+    this.showCrossed(null);
     this.waiting = [];
     this.fades.clear();
     this.invalidate();
@@ -311,7 +323,8 @@ export class Globe {
     this.invalidate();
   }
 
-  // All borders in light gray, with no names, and the coasts of countries that are not filled.
+  // All borders, with no names, and the coasts of countries that are not filled. They are in a light warm gray, to
+  // tell them from the blue of the water lines.
   setBorders(on) {
     this.bordersOn = on;
     this.#drawBorders();
@@ -395,7 +408,7 @@ export class Globe {
       const textured = !!this.studying && this.layers.layers.texture.on;
       line.visible = !!show;
       core.visible = textured;
-      line.material.uniforms.color.value.set(this.studying ? "#22343d" : "#a9b3b7");
+      line.material.uniforms.color.value.set(this.studying ? "#22343d" : "#b9a995");
       line.material.uniforms.width.value = textured ? 1.9 : this.studying ? 0.8 : 1;
       line.renderOrder = this.studying ? 2.8 : 1.5; // over the texture while studying, else under visited places
       core.renderOrder = 2.9;
@@ -513,6 +526,16 @@ export class Globe {
       this.earth.add(mesh);
       return mesh;
     }));
+    this.invalidate();
+  }
+
+  // On a trip around the world, mark the meridian it began at and those crossed since: `degrees` of them, east positive.
+  // Pass null for none.
+  showCrossed(from, degrees = 0) {
+    const { crossed, touring } = this.base.material.uniforms;
+    touring.value = from === null ? 0 : 1;
+    if (from === null || from !== crossed.value.x) crossed.value.set(from ?? 0, 0);
+    this.crossed = degrees;
     this.invalidate();
   }
 
@@ -721,6 +744,11 @@ export class Globe {
       if (t === 1) this.fades.delete(mesh);
     }
 
+    const { crossed } = this.base.material.uniforms;
+    const more = this.crossed - crossed.value.y;
+    const crossing = Math.abs(more) > 0.2 && !this.reduceMotion.matches;
+    crossed.value.y += crossing ? more * 0.06 : more;
+
     // Heavy outline for the active country, lighter from high up so island groups stay legible.
     const close = Math.min(1, Math.max(0, 1.4 - this.height));
     const heavy = 1.5 + 1.1 * close;
@@ -762,7 +790,7 @@ export class Globe {
     this.renderer.render(this.scene, this.camera);
     this.#placeLabels();
     this.onview(this);
-    if (this.flight || this.fades.size || this.spinning || settling) this.invalidate();
+    if (this.flight || this.fades.size || this.spinning || settling || crossing) this.invalidate();
     else if (sun?.moving || rippling) { // slow enough that 30 frames a second will do
       clearTimeout(this.tick);
       this.tick = setTimeout(() => this.invalidate(), 30);

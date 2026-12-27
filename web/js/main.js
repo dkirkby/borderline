@@ -1,4 +1,4 @@
-import { Atlas, Game, pickRound, the, cap, MAX_CROSSING_KM } from "./rules.js";
+import { Atlas, Game, pickRound, pickAround, the, cap, MAX_CROSSING_KM } from "./rules.js";
 import { Sea, Voyage, pickVoyage } from "./voyage.js";
 import { NameIndex, normalize } from "./names.js";
 import { Pad } from "./pad.js";
@@ -10,9 +10,9 @@ const $ = (id) => document.getElementById(id);
 const screen = (name) => { document.body.dataset.screen = name; };
 const HINT_LETTER_MS = 5000; // time between letters of a hint
 let sea, seaNames; // for Seafaring: ports, canals and sea lanes, loaded when first needed
-let world, atlas, names, globe, game, hint, clock, pad; // `atlas` has the rules for the next game, `game.atlas` for this one
+let world, atlas, names, globe, game, hint, clock, pad;
 let pending; // a move waiting for the player to confirm it, as { match, fixed }
-let round; // { start, target, seafaring } of the latest game, for Restart
+let round; // the latest game, for Restart: { type: "overland" | "seafaring" | "around", start, target, around }
 
 async function fetchData(name) {
   const r = await fetch(`data/${name}.json`);
@@ -33,10 +33,9 @@ async function load() {
   addEventListener("resize", measurePanels);
   setUpLayers();
   setUpPad();
-  await setUpSeafaring();
   showTitle();
   $("play").disabled = false;
-  $("play").textContent = "Start";
+  $("play").textContent = "New game";
 }
 
 // ---- screens
@@ -65,14 +64,57 @@ function showTitle() {
   globe.spin(true);
 }
 
-// Whether the next game is Seafaring
-const seafaring = () => !!sea && $("seafaring").checked;
-const pickNext = () => (seafaring() ? pickVoyage(sea) : pickRound(atlas));
+// Ask which type of game to play. Whatever was on the screen stays there underneath, to go back to.
+function choose() {
+  $("chooser-note").textContent = "";
+  $("chooser").showModal();
+}
 
-function begin({ start, target }) {
-  round = { start, target, seafaring: seafaring() };
-  game = round.seafaring ? new Voyage(sea, start, target) : new Game(atlas, start, target);
+async function chosen(type) {
+  const buttons = document.querySelectorAll(".journeys button");
+  if (type === "seafaring" && !sea) {
+    $("chooser-note").textContent = "Loading the sea lanes…";
+    for (const b of buttons) b.disabled = true;
+    try {
+      await loadSea();
+    } catch (e) {
+      console.error(e);
+      $("chooser-note").textContent = "The sea lanes didn’t load. Check your connection and try again.";
+      return;
+    } finally {
+      for (const b of buttons) b.disabled = false;
+    }
+    if (!$("chooser").open) return; // called off while it loaded
+  }
+  const next = pickNext(type);
+  $("chooser").close();
+  begin(next);
+}
+
+async function loadSea() {
+  const data = await fetchData("sea");
+  sea = new Sea(world, data);
+  seaNames = new NameIndex({ ...world, waters: sea.waters });
+}
+
+// A game of the given type: the one in the address, if this is the first, or else any
+function pickNext(type) {
+  const pick = { overland: () => pickRound(atlas.overland), seafaring: () => pickVoyage(sea), around: () => pickAround(atlas.world) }[type];
+  return { type, ...((!round && fromAddress(type)) || pick()) };
+}
+
+function newGame({ type, start, target, around }) {
+  if (type === "seafaring") return new Voyage(sea, start, target);
+  return new Game(type === "around" ? atlas.world : atlas.overland, start, target, around);
+}
+
+function begin(next) {
   clearHint();
+  round = next;
+  const { start } = round;
+  game = newGame(round);
+  $("name-waters").disabled = !!game.seafaring;
+  globe.setCanals(game.seafaring ? Object.fromEntries(Object.keys(sea.canals).map((name) => [name, sea.canalPath(name)])) : null);
   screen("game");
   toggleMenu(false);
   globe.spin(false);
@@ -94,14 +136,15 @@ function begin({ start, target }) {
 }
 
 function opening() {
-  const { atlas, start } = game;
+  const { atlas, start, around } = game;
   if (game.seafaring) return `Name the body of water at ${start}.`;
   const borders = atlas.places[start].borders.length > 0;
   const coast = atlas.namesWaters ? atlas.crossings[start].length : atlas.nextTo[start].length > atlas.places[start].borders.length;
   const sea = atlas.namesWaters ? `a body of water on ${borders ? "its" : "the"} coast`
     : `${borders ? "one" : "a country"} within ${MAX_CROSSING_KM.toLocaleString("en")} km across the water${borders ? " that you can’t reach by land" : ""}`;
-  if (!borders) return `Name ${sea}${atlas.namesWaters ? ` of ${the(start)}` : ` from ${the(start)}`}.`;
-  return `Name a country that borders ${the(start)}${coast ? `, or ${sea}` : ""}.`;
+  const heading = around ? `You’re heading ${heads(around)}. ` : "";
+  if (!borders) return `${heading}Name ${sea}${atlas.namesWaters ? ` of ${the(start)}` : ` from ${the(start)}`}.`;
+  return `${heading}Name a country that borders ${the(start)}${coast ? `, or ${sea}` : ""}.`;
 }
 
 function startClock() {
@@ -166,22 +209,36 @@ function showTime() {
   $("time").textContent = h ? `${h}:${two(m)}:${two(t % 60)}` : `${m}:${two(t % 60)}`;
 }
 
-// ?from=Chad&to=Mongolia sets up a particular round
-function firstRound() {
+// ?from=Chad&to=Mongolia sets up a particular round, and ?from=Chad&go=east one around the world. Null if it is not for
+// this type of game, or can't be done.
+function fromAddress(type) {
   const q = new URLSearchParams(location.search);
-  if (seafaring()) {
+  if (type === "seafaring") {
     const [start, target] = ["from", "to"].map((k) => Object.keys(sea.ports).find((p) => normalize(p) === normalize(q.get(k) ?? "")));
-    return start && target && start !== target ? { start, target } : pickVoyage(sea);
+    return start && target && start !== target ? { start, target } : null;
   }
-  const [start, target] = ["from", "to"].map((k) => names.lookup(q.get(k) ?? "").match);
-  if (start?.kind === "place" && target?.kind === "place" && start.name !== target.name) {
-    const round = { start: start.name, target: target.name };
-    if (atlas.route({ at: round.start }, round.target)) return round;
+  const [start, target] = ["from", "to"].map((k) => names.lookup(q.get(k) ?? "").match).map((m) => (m?.kind === "place" ? m.name : null));
+  if (!start) return null;
+  if (type === "around") {
+    const around = { east: 1, west: -1 }[q.get("go")];
+    return around && atlas.world.route({ at: start }, start, { goal: around }) ? { start, target: start, around } : null;
   }
-  return pickRound(atlas);
+  return target && start !== target && atlas.overland.route({ at: start }, target) ? { start, target } : null;
 }
 
+const heads = (around) => (around > 0 ? "east" : "west");
+
 function refresh() {
+  const { around } = game;
+  $("aim").textContent = around ? `Go ${heads(around)} around the world, back to` : "Get to";
+  $("progress").hidden = !around;
+  if (around) {
+    const degrees = Math.round(game.degrees);
+    $("progress-text").textContent = degrees >= 360 && game.status === "playing" ? "All 360°. Now head home."
+      : `${degrees < 0 ? "−" : ""}${Math.abs(degrees)}° of 360°`;
+    globe.showCrossed(world.places[game.start].at[0], Math.max(0, game.degrees) * around);
+    $("progress-bar").style.width = `${Math.min(100, Math.max(0, degrees / 3.6))}%`;
+  }
   $("target").textContent = game.seafaring ? portName(game.target) : the(game.target);
   $("steps").textContent = game.steps;
   $("misses").textContent = game.misses;
@@ -294,7 +351,7 @@ function spell() {
   const b = document.createElement("b");
   b.textContent = text.replace(/ /g, "\u2002").replace(/_/g, "_\u200a");
   $("hint-text").replaceChildren(
-    game.visited.has(hint.name) ? "Go back to: " : hint.kind === "place" ? "Try this country: " : "Try this body of water: ", b);
+    game.hasBeen(hint.name) ? "Go back to: " : hint.kind === "place" ? "Try this country: " : "Try this body of water: ", b);
   $("hint-text").hidden = false;
   if (hint.shown) fillIn(hint.name, text);
 }
@@ -521,8 +578,9 @@ function setStudy(on) {
 }
 
 function drawStudy(on) {
-  const waters = $("name-waters").checked || seafaring() || !!game?.seafaring;
-  globe.study(on, waters, waters && seafaring() ? sea.canals : {});
+  const sailing = round.type === "seafaring";
+  const waters = $("name-waters").checked || sailing;
+  globe.study(on, waters, sailing ? sea.canals : {});
   $("study-note").textContent = `Every country${waters ? " and body of water" : ""} on the map. Zoom in to see more names.`;
 }
 
@@ -531,7 +589,7 @@ function explore() {
   resume();
   toggleMenu(false);
   clearHint();
-  const at = game?.seafaring ? game.at : game ? world.places[game.at].at : (round.seafaring ? sea.ports : world.places)[round.start].at;
+  const at = game?.seafaring ? game.at : game ? world.places[game.at].at : (round.type === "seafaring" ? sea.ports : world.places)[round.start].at;
   game = null;
   screen("explore");
   globe.clear();
@@ -554,15 +612,22 @@ function finish() {
   const tally = `${count(game.steps, "step")} in ${$("time").textContent}` +
     (extras.length ? `, with ${extras.join(" and ")}` : "");
   const perfect = game.steps === best;
-  $("result-title").textContent = `You made it to ${the(game.target)}`;
+  $("result-title").textContent = game.around ? "You made it around the world" : `You made it to ${the(game.target)}`;
   const sailed = game.seafaring ? ` You sailed about ${(Math.round(game.course.km / 100) * 100 || 100).toLocaleString("en")} km.` : "";
-  $("result-text").textContent = `${tally}.${sailed} ${perfect ? "That’s the fewest steps possible." : `It can be done in ${best}:`}`;
+  const days = game.around ? ` On the Earth clock that took ${daysTaken()}. Phileas Fogg took 80 days.` : "";
+  $("result-text").textContent = `${tally}.${sailed}${days} ${perfect ? "That’s the fewest steps possible." : `It can be done in ${best}:`}`;
   listRoute($("result-route"), perfect ? [] : game.seafaring
     ? [{ name: game.start, kind: "port" }, ...game.best.map((name) => ({ name, kind: "water" })), { name: game.target, kind: "port" }]
     : [game.start, ...game.best].map((name) => ({ name, kind: name in world.places ? "place" : "water" })));
   $("move-form").hidden = true;
   $("result").hidden = false;
   $("next").focus({ preventScroll: true });
+}
+
+// Playing time as days on the Earth clock
+function daysTaken() {
+  const days = Math.round(elapsed() / 60000);
+  return days < 1 ? "less than a day" : days === 1 ? "a day" : `${days} days`;
 }
 
 // ---- controls
@@ -620,77 +685,41 @@ function setUpLayers() {
   option("show-waterlines", "waterlines", (on) => globe.setWaterlines(on), true);
 }
 
-// Whether bodies of water have to be named. A game keeps the rules it started with.
+// Whether bodies of water have to be named, except when seafaring, where they always are. A game keeps the rules it
+// started with, and `atlas` has those for the next one.
 function setUpRules() {
   const box = $("name-waters");
   box.checked = remembered("waters");
-  const apply = () => { atlas = new Atlas(world, { waters: box.checked }); };
+  const apply = () => {
+    const waters = box.checked;
+    atlas = { overland: new Atlas(world, { waters }), world: new Atlas(world, { waters, around: true }) };
+  };
   apply();
   box.onchange = () => {
     remember("waters", box.checked);
     apply();
     if (globe.studying) return drawStudy(true);
     if (game?.status !== "playing") return;
-    if (game.seafaring || game.steps || game.misses || game.hints) {
-      say(!game.seafaring && game.atlas.namesWaters === box.checked ? "This game carries on as it is."
+    if (game.steps || game.misses || game.hints) {
+      say(game.atlas.namesWaters === box.checked ? "This game carries on as it is."
         : `Your next game will ${box.checked ? "include" : "leave out"} bodies of water. To switch now, choose Restart.`);
       return measurePanels();
     }
     // Nothing done yet, so switch at once, with a new destination if this one is now too close.
-    begin(atlas.route({ at: game.start }, game.target)?.length >= 3 ? game : pickRound(atlas));
+    begin(newGame(round).best?.length >= 3 ? round : pickNext(round.type));
     toggleMenu(true);
     box.focus({ preventScroll: true });
   };
 }
 
-// Sail between ports instead, naming only bodies of water. Whether those are named otherwise makes no difference here.
-async function setUpSeafaring() {
-  const box = $("seafaring");
-  box.checked = remembered("seafaring");
-  const apply = async () => {
-    if (box.checked && !sea) {
-      box.disabled = true; // until it has loaded
-      try {
-        sea = new Sea(world, await fetchData("sea"));
-        seaNames = new NameIndex({ ...world, waters: sea.waters });
-      } catch (e) {
-        console.error(e);
-        box.checked = false;
-      }
-      box.disabled = false;
-    }
-    $("name-waters").disabled = box.checked;
-    globe.setCanals(seafaring() ? Object.fromEntries(Object.keys(sea.canals).map((name) => [name, sea.canalPath(name)])) : null);
-  };
-  await apply();
-  box.onchange = async () => {
-    const wanted = box.checked;
-    await apply();
-    if (wanted && !box.checked) {
-      say("The sea lanes didn’t load. Check your connection and try again.");
-      return measurePanels();
-    }
-    remember("seafaring", box.checked);
-    if (globe.studying) return drawStudy(true);
-    if (game?.status !== "playing") return;
-    if (game.steps || game.misses || game.hints) {
-      say(!!game.seafaring === box.checked ? "This game carries on as it is."
-        : `Your next game will be ${box.checked ? "between ports, by water only" : "between countries"}. To switch now, choose Restart.`);
-      return measurePanels();
-    }
-    begin(pickNext()); // nothing done yet, so switch at once
-    toggleMenu(true);
-    box.focus({ preventScroll: true });
-  };
-}
-
-$("play").onclick = () => begin(firstRound());
-$("next").onclick = () => begin(pickNext());
-$("again").onclick = $("restart").onclick = () => begin(!!round.seafaring === seafaring() ? round : pickNext());
+$("play").onclick = $("next").onclick = $("explore-done").onclick = choose;
+for (const b of document.querySelectorAll(".journeys button")) b.onclick = () => chosen(b.dataset.type);
+$("chooser-cancel").onclick = () => $("chooser").close();
+$("chooser").onclick = (e) => { if (e.target === $("chooser")) $("chooser").close(); }; // on the backdrop
+$("again").onclick = $("restart").onclick = () => begin(round);
 $("pause").onclick = () => (clock.paused ? resume() : pause());
 $("resume").onclick = resume;
 $("explore").onclick = explore;
-$("explore-done").onclick = () => begin(pickNext());
 $("study").onclick = () => setStudy(true);
 $("study-done").onclick = () => setStudy(false);
 $("quit").onclick = () => { toggleMenu(false); showTitle(); $("play").focus(); };

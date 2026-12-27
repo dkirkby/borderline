@@ -9,6 +9,7 @@
   --line: #b4c5cc;
   --sea: #1f6a93;
   --miss: #a3302b;
+  --route: #b3362f;
   --button: #22343d;
   --sans: Figures, "Gill Sans", "Gill Sans Nova", "Avenir Next", Calibri, "Trebuchet MS", system-ui, sans-serif;
   --sea-face: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
@@ -89,6 +90,26 @@ body:not([data-screen="explore"]) #explore-done { display: none; }
 #title-screen p { max-width: 25em; font-size: 20px; text-wrap: balance; }
 #title-screen button { pointer-events: auto; margin-top: 10px; padding: 12px 34px; font-size: 20px; }
 
+/* choosing a game */
+#chooser {
+  margin: auto; width: min(860px, 100vw - 28px); max-height: calc(100dvh - 28px); overflow-y: auto; overscroll-behavior: contain;
+  padding: 24px; border: 0; border-radius: 16px; color: var(--ink); background: var(--panel); box-shadow: 0 16px 60px #22343d59;
+}
+#chooser::backdrop { background: #22343d73; }
+#chooser[open] { display: grid; justify-items: center; gap: 18px; }
+#chooser h2 { font-size: 28px; line-height: 1.15; font-weight: 600; }
+.journeys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.journeys button {
+  display: grid; align-content: start; gap: 4px; padding: 0 0 14px; overflow: hidden; text-align: left; border: 2px solid var(--ink); border-radius: 12px;
+  transition: transform .15s, box-shadow .15s;
+}
+.journeys button:not(:disabled):hover { border-color: var(--ink); transform: translateY(-3px); box-shadow: 0 8px 20px #22343d33; }
+.journeys img { display: block; width: 100%; height: auto; margin-bottom: 8px; border-bottom: 2px solid var(--ink); }
+.journeys strong { padding: 0 14px; font-size: 20px; line-height: 1.2; font-weight: 600; }
+.journeys span { padding: 0 14px; font-size: 16px; line-height: 1.35; color: var(--ink-soft); }
+#chooser-note:empty { display: none; }
+@media (prefers-reduced-motion: reduce) { .journeys button { transition: none; } }
+
 /* top bar */
 #status {
   z-index: 3; position: fixed; top: max(16px, env(safe-area-inset-top)); left: var(--edge); right: var(--edge);
@@ -98,6 +119,9 @@ body:not([data-screen="explore"]) #explore-done { display: none; }
 .goal { min-width: 0; margin-right: auto; }
 .goal h2 { font-size: clamp(22px, 3.2vw, 32px); font-weight: 400; line-height: 1.15; }
 .goal strong { font-weight: 600; }
+#progress { display: flex; align-items: center; gap: 10px; margin-top: 7px; font-size: 15px; font-variant-numeric: tabular-nums; }
+.track { flex: 1; max-width: 220px; height: 8px; border-radius: 4px; background: #dfe7ea; overflow: hidden; }
+.track i { display: block; width: 0; height: 100%; border-radius: 4px; background: var(--route); transition: width .7s; }
 #trail, #result-route { list-style: none; padding: 0; display: flex; flex-wrap: wrap; }
 #trail { margin-top: 6px; max-width: 34em; max-height: 4.2em; overflow: hidden; font-size: 15px; color: var(--ink-soft); }
 #trail li:last-child { color: var(--ink); }
@@ -190,6 +214,13 @@ button:disabled { opacity: .65; cursor: default; }
   #move { left: var(--edge); right: var(--edge); width: auto; transform: none; bottom: max(14px, env(safe-area-inset-bottom)); }
   #view-tools { bottom: calc(var(--panel-height, 50vh) + 10px); }
   .actions button { padding-inline: 13px; }
+  #chooser { padding: 16px; }
+  #chooser[open] { gap: 12px; }
+  .journeys { grid-template-columns: 1fr; gap: 10px; }
+  .journeys button { grid-template-columns: 128px 1fr; grid-template-rows: 1fr auto auto 1fr; column-gap: 12px; padding: 0 12px 0 0; }
+  .journeys img { grid-row: 1 / -1; margin: 0; border: 0; border-right: 2px solid var(--ink); height: 100%; object-fit: cover; }
+  .journeys strong { grid-area: 2 / 2; padding: 0; }
+  .journeys span { grid-area: 3 / 2; padding: 0; font-size: 15px; }
   /* one row, so they never cover the map buttons */
   #suggestions { flex-wrap: nowrap; justify-content: safe center; overflow-x: auto; scrollbar-width: none; padding: 3px; margin: -3px; }
   #suggestions button { flex: none; padding: 7px 10px; font-size: 16px; }
@@ -204,6 +235,15 @@ button:disabled { opacity: .65; cursor: default; }
 @media (max-width: 640px) and (max-height: 620px) { #zoom-in, #zoom-out { display: none; } }
 /* A phone on its side: panel on the left, globe beside it. */
 @media (max-height: 480px) and (min-width: 641px) {
+  #chooser { padding: 12px 16px; }
+  #chooser[open] { gap: 8px; }
+  #chooser h2 { font-size: 22px; }
+  .journeys button { padding-bottom: 8px; }
+  .journeys img { height: 116px; object-fit: contain; margin-bottom: 4px; } /* on more of its own sky */
+  [data-type="overland"] img { background: #f4e8c8; }
+  [data-type="seafaring"] img { background: #e6eff0; }
+  [data-type="around"] img { background: #d6e6ec; }
+  .journeys span { font-size: 14px; }
   #move { left: var(--edge); transform: none; width: min(380px, 46vw); bottom: max(12px, env(safe-area-inset-bottom)); }
   #status { top: 10px; }
   #view-tools { bottom: max(12px, env(safe-area-inset-bottom)); }

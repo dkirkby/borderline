@@ -21,7 +21,8 @@
 
 <header id="status" class="in-game">
   <div class="goal">
-    <h2>Get to <strong id="target"></strong></h2>
+    <h2><span id="aim"></span> <strong id="target"></strong></h2>
+    <div id="progress" hidden><div class="track"><i id="progress-bar"></i></div><span id="progress-text"></span></div>
     <ol id="trail" aria-label="Your route so far"></ol>
   </div>
   <dl class="counts">
@@ -44,7 +45,6 @@
       <label><input type="checkbox" id="show-borders"> All borders</label>
       <label><input type="checkbox" id="show-target"> Target</label>
       <label><input type="checkbox" id="name-waters"> Bodies of water</label>
-      <label><input type="checkbox" id="seafaring"> Seafaring</label>
       <div id="pad-choice" hidden>
         <hr>
         <label><input type="checkbox" id="use-pad"> Compact letter pad</label>
@@ -112,5 +112,19 @@
     <button id="explore-done" class="primary">New game</button>
   </div>
 </main>
+
+<dialog id="chooser" aria-labelledby="chooser-title">
+  <h2 id="chooser-title">Choose your journey</h2>
+  <div class="journeys">
+    <button data-type="overland"><img src="img/overland.svg" alt="" width="240" height="180">
+      <strong>Overland</strong><span>From one country to another, over borders and short hops of water.</span></button>
+    <button data-type="seafaring"><img src="img/seafaring.svg" alt="" width="240" height="180">
+      <strong>Seafaring</strong><span>From port to port, naming each body of water you sail.</span></button>
+    <button data-type="around"><img src="img/around.svg" alt="" width="240" height="180">
+      <strong>Around the world</strong><span>East or west, over every meridian, and back to where you began.</span></button>
+  </div>
+  <p id="chooser-note" role="status"></p>
+  <button id="chooser-cancel">Cancel</button>
+</dialog>
 </body>
 </html>
