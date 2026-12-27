@@ -40,20 +40,30 @@ body:not([data-screen="explore"]) #explore-done { display: none; }
   position: absolute; transform: translate(-50%, -50%); white-space: nowrap;
   text-shadow: 0 0 3px #fffc, 0 0 6px #fff9, 0 1px 1px #fff9;
 }
-#labels[data-texture="true"] .label.place:not([data-style="hint"]) span {
+#labels[data-texture="true"] :is(.label.city, .label.place:not([data-style="hint"])) span {
   color: #fff; text-shadow: 0 0 2px #14222a, 0 0 3px #14222a, 0 0 5px #14222a, 0 0 8px #14222acc;
 }
 .label.night span { color: #fff; text-shadow: 0 0 2px #14222a, 0 0 3px #14222a, 0 0 5px #14222a, 0 0 8px #14222acc; }
-.label.place span { font-size: 14px; letter-spacing: .05em; }
-.label.place[data-style="study"] span { font-size: 13px; letter-spacing: .02em; }
+.label.place span { font-size: 15px; font-weight: 600; letter-spacing: .04em; }
+.label.place[data-style="study"] span { letter-spacing: .02em; }
 .label.quiet[data-style="study"] i { display: none; }
 .label.place[data-style="active"] span { font-size: 21px; font-weight: 600; letter-spacing: .03em; }
-.label.place[data-style="target"] span { font-size: 17px; font-weight: 600; letter-spacing: .03em; }
+.label.place[data-style="target"] span { font-size: 18px; font-weight: 600; letter-spacing: .03em; }
 .label.water span { font: italic 15px var(--sea-face); color: var(--sea); }
 .label.water.night span { color: #b9def2; }
 .label.water[data-style="study"] span { font-size: 14px; }
 .label.water[data-style="active"] span { font-size: 21px; }
 .label[data-style="hint"] span { font-size: 19px; letter-spacing: .1em; }
+.label.city { animation: appear .25s; }
+.label.city span { font-size: 12px; color: #3a4d57; } /* always quieter than a country's name */
+#labels[data-texture="true"] .label.city span, .label.city.night span { color: #d5dcdc; }
+.label.city i { display: block; width: 7px; height: 7px; margin: -3.5px; border-width: 1px; background: var(--ink); border-color: #fff; }
+.label.city[data-side="right"] span { transform: translate(7px, -50%); }
+.label.city[data-side="left"] span { transform: translate(calc(-100% - 7px), -50%); }
+.label.city[data-side="above"] span { transform: translate(-50%, calc(-100% - 6px)); }
+.label.city[data-side="below"] span { transform: translate(-50%, 6px); }
+.label.city[data-side="on"] i { display: none; }
+@keyframes appear { from { opacity: 0; } }
 .label i {
   display: none; position: absolute; width: 9px; height: 9px; margin: -4.5px;
   border: 2px solid var(--ink); border-radius: 50%; background: #fff;
@@ -103,11 +113,13 @@ button:disabled { opacity: .65; cursor: default; }
   max-height: calc(100dvh - 84px); overflow-y: auto; overscroll-behavior: contain;
 }
 #menu button { display: block; width: 100%; border: 0; text-align: left; background: none; padding: 10px 12px; }
-#menu button:hover, #menu label:hover { background: #e6edf0; }
+#menu button:not(:disabled):hover, #menu label:hover { background: #e6edf0; }
 #menu label { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 8px; cursor: pointer; }
 #menu input { width: 18px; height: 18px; margin: 0; accent-color: var(--button); }
 #menu hr { margin: 6px 12px; border: 0; border-top: 1px solid var(--line); }
 #credits { margin: 6px 12px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.35; color: var(--ink-soft); }
+
+#credits a { color: inherit; }
 
 #view-tools { position: fixed; right: var(--edge); bottom: max(24px, env(safe-area-inset-bottom)); display: grid; gap: 8px; }
 #compass { width: 44px; height: 44px; }
@@ -136,8 +148,8 @@ button:disabled { opacity: .65; cursor: default; }
 #result h2 { font-size: 25px; line-height: 1.2; font-weight: 600; }
 #result p { margin-top: 4px; }
 #result-route { margin-top: 8px; font-size: 16px; }
-#study-bar { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-radius: 12px; background: var(--panel); box-shadow: 0 8px 28px #22343d2e; }
-#study-bar p { flex: 1; text-wrap: balance; }
+.bar { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-radius: 12px; background: var(--panel); box-shadow: 0 8px 28px #22343d2e; }
+.bar p { flex: 1; text-wrap: balance; }
 
 /* compact letter pad */
 #suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }

@@ -68,7 +68,7 @@ function begin({ start, target }) {
   globe.clear();
   drawTarget();
   globe.showPlace(game.start, "active");
-  $("result").hidden = $("study-bar").hidden = true;
+  $("result").hidden = $("study-bar").hidden = $("pause-bar").hidden = true;
   $("move-form").hidden = false;
   clearEntry();
   say(opening());
@@ -98,13 +98,49 @@ function startClock() {
 function stopClock() {
   if (!clock) return;
   clearInterval(clock.timer);
-  clock.end ??= performance.now();
+  clock.end ??= clock.paused ?? performance.now();
 }
 
-const elapsed = () => (clock.end ?? performance.now()) - clock.start;
+const elapsed = () => (clock.end ?? clock.paused ?? performance.now()) - clock.start;
 
-// Where the sun is on the Earth clock. It stops with the game.
-const sun = () => (clock ? { at: sunAt(earthDate(elapsed())), moving: !clock.end } : null);
+// Where the sun is on the Earth clock. It stops with the game, or while paused.
+const sun = () => (clock ? { at: sunAt(earthDate(elapsed())), moving: !clock.end && !clock.paused } : null);
+
+// Stop the timer, and with it the sun and any hint being spelled out, until the player is back. The panel for
+// typing (or, while exploring, the one for leaving) makes way for a Resume button.
+function pause() {
+  if (!clock || clock.end || clock.paused) return;
+  toggleMenu(false);
+  clock.paused = performance.now();
+  showTime();
+  clearInterval(hint?.timer);
+  offer([]);
+  $("pause-note").textContent = game ? "Paused. The timer is stopped." : "Paused. The Earth clock is stopped.";
+  $("move-form").hidden = $("study-bar").hidden = true;
+  $("pause-bar").hidden = false;
+  measurePanels();
+  $("resume").focus({ preventScroll: true });
+}
+
+function resume() {
+  if (!clock?.paused) return;
+  toggleMenu(false);
+  clock.start += performance.now() - clock.paused;
+  clock.paused = null;
+  if (hint && !hint.spelled) startSpelling();
+  $("pause-bar").hidden = true;
+  $(game ? "move-form" : "study-bar").hidden = false;
+  suggest();
+  measurePanels();
+  globe.invalidate(); // sets the sun moving again
+  if (game) focusEntry(); else $("explore-done").focus({ preventScroll: true });
+}
+
+// There is something to pause during a game, and while exploring with the Earth clock on.
+function updatePause() {
+  $("pause").textContent = clock?.paused ? "Resume" : "Pause";
+  $("pause").disabled = !clock || !!clock.end || !(game || clock.paused || $("show-clock").checked);
+}
 
 // Whole seconds as 4:07, or 1:04:07 past the hour
 function showTime() {
@@ -191,13 +227,18 @@ function giveHint() {
   measurePanels();
   const here = game.sea ? frameOf(game.sea, "water") : frameOf(game.at, "place");
   globe.flyToBoth(here, frameOf(move.name, move.kind));
+  startSpelling();
+}
+
+function startSpelling() {
   hint.timer = setInterval(() => { hint.shown++; spell(); }, HINT_LETTER_MS);
 }
 
 function spell() {
   let left = hint.shown;
   const text = [...hint.name].map((c) => (/\p{L}/u.test(c) && left-- <= 0 ? "_" : c)).join("");
-  if (text === hint.name) clearInterval(hint.timer);
+  hint.spelled = text === hint.name;
+  if (hint.spelled) clearInterval(hint.timer);
   globe.setLabel(hint.name, text);
   const b = document.createElement("b");
   b.textContent = text.replace(/ /g, "\u2002").replace(/_/g, "_\u200a");
@@ -299,6 +340,7 @@ function clearEntry() {
 
 // Offer the next word of any name that fits. Waters count only when the player could name one.
 function suggest() {
+  if (clock?.paused) return offer([]);
   const landOnly = game?.sea || !game?.atlas.namesWaters;
   offer(game ? names.complete($("where").value, landOnly ? ["place"] : undefined) : []);
   if (hint) measurePanels(); // with no message to replace, the offers make the panel taller
@@ -378,6 +420,7 @@ function drawStudy(on) {
 
 // Leave the game for a map of every country, with none picked out. The Earth clock carries on.
 function explore() {
+  resume();
   toggleMenu(false);
   clearHint();
   const { at } = world.places[game?.at ?? round.start];
@@ -415,6 +458,7 @@ function finish() {
 // ---- controls
 
 function toggleMenu(open) {
+  updatePause();
   $("menu").hidden = !open;
   $("menu-button").setAttribute("aria-expanded", open);
 }
@@ -440,13 +484,22 @@ function setUpLayers() {
     box.onchange = apply;
     if (box.checked) apply();
   }
+  const cities = $("show-cities");
+  cities.checked = remembered("cities");
+  cities.onchange = async () => {
+    if (await globe.setCities(cities.checked)) return remember("cities", cities.checked);
+    cities.checked = false;
+    globe.setCities(false);
+    say("The list of cities didn’t load. Check your connection and try again.");
+  };
+  if (cities.checked) cities.onchange();
   const option = (id, key, set, usual) => {
     const box = $(id);
     box.checked = remembered(key, usual);
     box.onchange = () => { remember(key, box.checked); set(box.checked); };
     if (box.checked) set(true);
   };
-  option("show-clock", "clock", (on) => globe.setSun(on ? sun : null));
+  option("show-clock", "clock", (on) => { globe.setSun(on ? sun : null); updatePause(); });
   option("show-borders", "borders", (on) => globe.setBorders(on));
   option("show-target", "target", (on) => {
     drawTarget();
@@ -464,7 +517,7 @@ function setUpRules() {
   box.onchange = () => {
     remember("waters", box.checked);
     apply();
-    if (!$("study-bar").hidden) return drawStudy(true);
+    if (globe.studying) return drawStudy(true);
     if (game?.status !== "playing") return;
     if (game.steps || game.misses || game.hints) {
       say(game.atlas.namesWaters === box.checked ? "This game carries on as it is."
@@ -481,6 +534,8 @@ function setUpRules() {
 $("play").onclick = () => begin(firstRound());
 $("next").onclick = () => begin(pickRound(atlas));
 $("again").onclick = $("restart").onclick = () => begin(round);
+$("pause").onclick = () => (clock.paused ? resume() : pause());
+$("resume").onclick = resume;
 $("explore").onclick = explore;
 $("explore-done").onclick = () => begin(pickRound(atlas));
 $("study").onclick = () => setStudy(true);

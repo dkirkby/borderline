@@ -399,3 +399,40 @@ test("merged countries are named near their middle", () => {
   near("United Kingdom", -2, 53.8);
   near("Syria", 38.4, 35);
 });
+
+// ---- cities
+
+const cityData = JSON.parse(readFileSync(new URL("../web/data/cities.json", import.meta.url)));
+const { listCities, leastPeople } = await import("../web/js/cities.js");
+const cityIn = (place, name) => cityData[place].find((c) => c[0] === name);
+const partsOf = (place, name) => (cityIn(place, name)[6] ?? []).map((c) => c[0]);
+
+test("the city list has every place that has a city", () => {
+  for (const place of Object.keys(cityData)) assert.ok(world.places[place], place);
+  const without = Object.keys(world.places).filter((p) => !cityData[p]);
+  assert.deepEqual(without.sort(), ["Antarctica", "Bouvet Island", "British Indian Ocean Territory",
+    "Heard Island and McDonald Islands", "Jan Mayen", "Tokelau"]);
+});
+
+test("metro areas gather their cities", () => {
+  const la = partsOf("United States", "Los Angeles");
+  for (const c of ["Long Beach", "Anaheim", "Santa Ana", "Pasadena", "Santa Monica", "Beverly Hills", "Burbank"]) assert.ok(la.includes(c), c);
+  assert.ok(!la.includes("Los Angeles"));
+  assert.ok(partsOf("Japan", "Tokyo").includes("Yokohama"));
+  assert.ok(partsOf("Philippines", "Manila").includes("Quezon City"));
+  assert.ok(partsOf("United States", "San Francisco").includes("Oakland"));
+  for (const [place, name] of [["United States", "San Diego"], ["Mexico", "Tijuana"], ["Japan", "Kyoto"], ["Japan", "Osaka"],
+    ["United States", "Baltimore"], ["Pakistan", "Islamabad"]]) assert.ok(cityIn(place, name), `${name} stands alone`);
+});
+
+test("a metro area gives way to its cities as you zoom in", () => {
+  const cities = listCities(cityData, world.places);
+  const at = (kmPerPixel) => cities.filter((c) => c.from <= 6371 / kmPerPixel && c.place === "United States").map((c) => c.name);
+  for (let i = 1; i < cities.length; i++) assert.ok(cities[i - 1].from <= cities[i].from);
+  const far = at(15), middling = at(1), close = at(0.3), closest = at(0.03);
+  assert.ok(far.includes("Los Angeles") && !far.includes("Long Beach") && !far.includes("San Diego"));
+  assert.ok(middling.includes("Los Angeles") && middling.includes("San Diego") && !middling.includes("Long Beach"));
+  assert.ok(close.includes("Los Angeles") && close.includes("Long Beach") && !close.includes("Malibu"));
+  assert.ok(closest.includes("Malibu"));
+  assert.ok(Math.abs(leastPeople(6371 / 17) - 11e6) < 1);
+});

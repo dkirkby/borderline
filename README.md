@@ -45,26 +45,31 @@ restart.
 
 These menu options are remembered on each device. All are off at first except water lines:
 
-- **Terrain** shows NASA's Blue Marble imagery (July 2004) in place of the flat country colours, with mountains and
-  valleys shaded from NOAA's ETOPO 2022 elevation model, using the globe's own light.
-- **Urban** covers built-up areas, taken from NASA's Black Marble night lights (2016). By day they look like
-  streets and buildings, in a pattern the game makes up (`web/js/urban.js`). With the Earth clock on, they glow with warm
-  light on the night side.
-- **Earth clock** shades the night side of the globe. Each minute of play is a day on earth, starting at midnight UTC on
-  1 January 2027, and the sun is where it would really be at that date and time (`web/js/sun.js`).
-- **All borders** draws the outline of every country that isn't filled in, coasts included, in light gray without names.
-- **Target** shows and names the country you are heading for.
 - **Water lines** draws rings that drift out from the coasts of the countries you have visited, as on old engraved maps.
   They show where a country meets the sea, but not which sea, and take the place of a line along the coast. Stretches of land border get none, and the rings stand still
   on devices set to reduce motion. The idea comes from Olivia Vane's [notebooks on
   waterlines](https://observablehq.com/@oliviafvane/-/collection/watermarks).
+- **Terrain** shows NASA's Blue Marble imagery (July 2004) in place of the flat country colours, with mountains and
+  valleys shaded from NOAA's ETOPO 2022 elevation model, using the globe's own light.
+- **Urban** covers built-up areas, taken from NASA's Black Marble night lights (2016). By day they look like
+  streets and buildings, in a pattern the game makes up (`web/js/urban.js`). With the Earth clock on, they glow with warm
+  light on the night side. With **Terrain** on too, hills shade the city by day and night.
+- **Cities** names the cities in the countries that are filled in, the biggest first and smaller ones as you zoom in, down
+  to 5,000 people. A metro area such as Los Angeles is one name until you are close enough to tell its cities apart. Each
+  has a dot, except with **Urban** on, when the name sits on the city itself.
+- **Earth clock** shades the night side of the globe. Each minute of play is a day on earth, starting at midnight UTC on
+  1 January 2027, and the sun is where it would really be at that date and time (`web/js/sun.js`).
+- **All borders** draws the outline of every country that isn't filled in, coasts included, in light gray without names.
+- **Target** shows and names the country you are heading for.
 
 Terrain and urban work alone or together, and only on countries that are filled in. Only the tiles in view are downloaded.
 
 Filled countries have lines along their borders and, with water lines off, along their coasts. An island that belongs to
 one country gets none once it is filled in.
 
-**Explore** in the menu leaves the game and shows every country with its name, in whatever style is chosen. **Restart**
+**Pause** in the menu stops the timer, and with it the Earth clock and any hint being spelled out, until you press **Resume**.
+
+**Explore** leaves the game and shows every country with its name, in whatever style is chosen. **Restart**
 goes back to the start of the same game. After a game, **Study the map** does the same with your route picked out.
 
 ## Typing
@@ -88,6 +93,7 @@ needed. **Compact letter pad** in the menu turns it off.
 | `web/js/pad.js` | Letter pad for phones |
 | `web/js/layers.js` | Streams and draws the terrain and city light tiles |
 | `web/js/urban.js` | Makes the pattern of streets and buildings |
+| `web/js/cities.js` | Chooses which cities to name at each zoom level, and places their labels |
 | `web/js/waterlines.js` | Draws the rings along the coasts |
 | `web/js/geometry.js` | Outlines and coasts to meshes on the sphere |
 | `web/js/main.js` | Connects the game to the page |
@@ -113,6 +119,24 @@ Names sit where Natural Earth puts them. A country merged from several of its un
 `shores()` in the same file works out which edges of each outline are coast, for the water lines. Neighbours share their
 borders exactly, so an edge that only one country has is coast. It leaves out river mouths under 3 km wide and a few gaps
 between borders on land, such as Bir Tawil between Egypt and Sudan.
+
+### Cities
+
+`web/data/cities.json` lists about 64,000 cities, 18,500 of them inside 2,200 metro areas. It is loaded when Cities is first
+turned on. To rebuild it, put `cities5000.txt` from <https://download.geonames.org/export/dump/cities5000.zip> and
+`ne_10m_populated_places_simple.geojson` from Natural Earth in `data/raw/cities/`, get the night lights
+(`tools/download_lights.sh`, below), and run:
+
+    .venv/bin/python tools/build_cities.py
+
+Cities and their populations are from GeoNames, and the populations of whole metro areas from Natural Earth. Neither says
+which cities make up a metro area, so the script works it out. A city joins a bigger one in the same country when it is
+close enough for the bigger one's size and, towards the edge, when the lights between them at night are unbroken. Capitals,
+and big cities near the edge such as Kyoto beside Osaka, stay separate. The results are sensible groups, not official
+ones. Names, corrections and exceptions are in `tools/cities.py`.
+
+In `web/js/cities.js`, `leastPeople` sets how soon a city shows, `SPLIT_PX` how soon a metro area splits, and `APART` how
+much room a city keeps clear of smaller ones.
 
 ### Map tiles
 
@@ -146,4 +170,6 @@ The code is under the [MIT License](LICENSE). It includes [three.js](https://thr
   NASA Earth Observatory
 - City lights: [Black Marble 2016](https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps), NASA Earth
   Observatory
+- Cities: [GeoNames](https://www.geonames.org), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), with names tidied,
+  some populations corrected and cities grouped into metro areas. Metro populations: Natural Earth
 - Elevation: [ETOPO 2022](https://doi.org/10.25921/fd45-gt74), NOAA National Centers for Environmental Information

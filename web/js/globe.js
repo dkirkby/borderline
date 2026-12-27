@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import { Layers } from "./layers.js";
 import { Waterlines } from "./waterlines.js";
+import { CityLabels } from "./cities.js";
 import { fillGeometry, atlasGeometry, outlineGeometry, waterGeometry, toVector, DEG } from "./geometry.js";
 
 THREE.ColorManagement.enabled = false; // colours below are plain sRGB
@@ -263,6 +264,24 @@ export class Globe {
     return ok;
   }
 
+  // Name the cities of filled countries. Resolves to false if the list could not be loaded.
+  async setCities(on) {
+    this.citiesOn = on;
+    if (on && !this.cities) {
+      try {
+        const r = await fetch("data/cities.json");
+        if (!r.ok) throw new Error(`data/cities.json: ${r.status}`);
+        this.cities ??= new CityLabels(await r.json(), this.world.places, this.labelLayer);
+      } catch (e) {
+        console.error(e);
+        return false;
+      }
+    }
+    if (!this.citiesOn) this.cities?.clear();
+    this.invalidate();
+    return true;
+  }
+
   // Draw moving rings in the water along the coasts of filled countries, in place of a line on the coast.
   setWaterlines(on) {
     this.waterlinesOn = on;
@@ -306,7 +325,7 @@ export class Globe {
       const label = this.#label(name, kind, p.label);
       label.el.dataset.style = "study";
       label.order = p.radius - 1000; // after the route, biggest first
-      return { label, radius: p.radius };
+      return { label, radius: p.radius, place: kind === "place" && name };
     });
     this.names = [...(on ? name(this.world.places, "place", this.places) : []),
       ...(waters ? name(this.world.waters, "water", this.waters) : [])];
@@ -643,13 +662,14 @@ export class Globe {
 
   #placeLabels() {
     const taken = [];
+    const isNight = (at) => !!this.sunward && at.dot(this.sunward) < -0.11; // halfway into the shadow
     const pxPerRadian = this.size[1] / 2 / this.half[1] / this.height;
     const items = [
-      ...[...this.places.values()].map((p) => ({ ...p.label, px: p.radius * DEG * pxPerRadian })),
+      ...[...this.places].map(([place, p]) => ({ ...p.label, place: p.filled && place, px: p.radius * DEG * pxPerRadian })),
       ...[...this.waters.values()].map((w) => ({ ...w.label, px: Infinity })),
-      ...this.names.map((n) => ({ ...n.label, px: n.radius * DEG * pxPerRadian })),
+      ...this.names.map((n) => ({ ...n.label, place: n.place, px: n.radius * DEG * pxPerRadian })),
     ].sort((a, b) => b.order - a.order); // newest first, so the active one always wins
-    for (const { el, text, at, px } of items) {
+    for (const { el, text, at, px, place } of items) {
       const xy = this.project(at);
       const style = el.dataset.style;
       const active = style === "active" || style === "hint";
@@ -657,21 +677,33 @@ export class Globe {
       el.hidden = !xy;
       if (!xy) continue;
       el.classList.toggle("tiny", tiny);
-      el.classList.toggle("night", !!this.sunward && at.dot(this.sunward) < -0.11); // halfway into the shadow
+      el.classList.toggle("night", isNight(at));
       // Measuring forces a layout, so do it only when the text or its style has changed.
       const key = `${style} ${text.textContent}`;
       if (text.measured?.key !== key) text.measured = { key, w: text.offsetWidth, h: text.offsetHeight };
       const { w, h } = text.measured;
+      if (place && !tiny && this.citiesOn && this.cities) xy[1] += this.cities.makeRoom(place, xy, w, h, pxPerRadian, (v) => this.project(v));
       const top = tiny ? xy[1] + 8 : xy[1] - h / 2;
       const box = [xy[0] - w / 2 - 3, top, xy[0] + w / 2 + 3, top + h];
       const clash = taken.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1]);
-      const cramped = !tiny && px < w * 0.3;
+      const cramped = !tiny && px < w * 0.26;
       const minor = style === "study" && px < 2.5; // specks wait until you zoom in
       const show = active || (!clash && (style === "target" || (!cramped && !minor)));
       el.classList.toggle("quiet", !show);
       if (show) taken.push(box);
       el.style.transform = `translate(${xy[0].toFixed(1)}px, ${xy[1].toFixed(1)}px)`;
     }
+    if (!this.citiesOn || !this.cities) return;
+    // The view reaches at most as far as a flat earth would let it, or the horizon.
+    const corner = this.height * Math.hypot(this.half[0] * (1 + Math.abs(this.slide)), this.half[1] * (1 + Math.abs(this.lift)));
+    this.cities.update({
+      scale: pxPerRadian, size: this.size, taken, isNight,
+      center: new THREE.Vector3(0, 0, 1).applyQuaternion(this.earth.quaternion.clone().invert()),
+      reach: Math.max(1 / this.distance, Math.cos(Math.min(1.5, corner * 1.7))),
+      project: (v) => this.project(v),
+      inPlace: (name) => this.studying || !!this.places.get(name)?.filled,
+      dots: !this.layers.layers.lights.on, // the lights are mark enough
+    });
   }
 
   // ---- dragging and zooming

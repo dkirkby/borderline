@@ -31,20 +31,25 @@ const TEXTURE_FRAGMENT = /* glsl */ `
     gl_FragColor = vec4(light(c, n), 1.0);
   }`;
 
-const RELIEF_FRAGMENT = /* glsl */ `
-  varying vec3 vN; varying vec3 vEarth; varying vec2 vUv; uniform sampler2D map;
+const SLOPES = /* glsl */ `
   uniform mat3 turn;
-  void main() {
-    vec3 n = normalize(vN); hideFarSide(n);
-    vec2 v = clamp((texture2D(map, vUv).rg * 255.0 - 128.0) / 127.0, -0.98, 0.98);
+  // How much the lie of the land brightens or darkens it, where 0.5 is no change. \`two\` is from a relief tile.
+  float shade(vec2 two, vec3 earth, vec3 n) {
+    vec2 v = clamp((two * 255.0 - 128.0) / 127.0, -0.98, 0.98);
     vec2 slope = v / sqrt(1.0 - v * v);
-    vec3 up = normalize(vEarth);
+    vec3 up = normalize(earth);
     vec3 east = normalize(vec3(up.z, 0.0, -up.x) + vec3(1e-7, 0.0, 0.0));
     vec3 tilted = turn * normalize(up - 0.62 * (slope.x * east + slope.y * cross(up, east)));
     vec3 sun = normalize(vec3(-0.45, 0.6, 0.75));
     float change = dot(tilted, sun) - dot(n, sun);
-    // Blended as 2 * this * what is underneath, so 0.5 leaves it alone.
-    gl_FragColor = vec4(vec3(clamp(0.5 + change * (change < 0.0 ? 0.62 : 0.5), 0.12, 0.95)), 1.0);
+    return clamp(0.5 + change * (change < 0.0 ? 0.62 : 0.5), 0.12, 0.95);
+  }`;
+
+const RELIEF_FRAGMENT = SLOPES + /* glsl */ `
+  varying vec3 vN; varying vec3 vEarth; varying vec2 vUv; uniform sampler2D map;
+  void main() {
+    vec3 n = normalize(vN); hideFarSide(n);
+    gl_FragColor = vec4(vec3(shade(texture2D(map, vUv).rg, vEarth, n)), 1.0); // blended as 2 * this * what is underneath
   }`;
 
 // The made-up city at a size that suits the zoom. Zoomed right in, a block is about 100 m. Zoomed
@@ -133,7 +138,9 @@ const URBAN_FRAGMENT = CITY + /* glsl */ `
     gl_FragColor = vec4(light(c.r * tint, n), 0.94 * cover);
   }`;
 
-const LIGHTS_FRAGMENT = CITY + /* glsl */ `
+const LIGHTS_FRAGMENT = CITY + SLOPES + /* glsl */ `
+  uniform sampler2D relief;  // the relief tile here, or a coarser one
+  uniform vec3 within;       // its place in that tile: scale and offset. The scale is 0 with no relief
   void main() {
     vec3 n = normalize(vN); hideFarSide(n);
     vec3 e = normalize(vEarth);
@@ -146,7 +153,8 @@ const LIGHTS_FRAGMENT = CITY + /* glsl */ `
     float lamp = city(e, pixel).b;
     float level = 0.85 * t.r * mix(0.45 + 1.1 * lamp, 0.10 + 1.30 * lamp * lamp, near) + mix(0.6, 0.20, near) * t.g * t.g;
     vec3 warm = mix(vec3(1.0, 0.50, 0.16), vec3(1.0, 0.86, 0.60), smoothstep(0.15, 1.0, level));
-    gl_FragColor = vec4(min(warm * level, 1.0) * night, 1.0);
+    float slope = within.x > 0.0 ? 2.0 * shade(texture2D(relief, vUv * within.x + within.yz).rg, vEarth, n) : 1.0;
+    gl_FragColor = vec4(min(min(warm * level, 1.0) * slope, 1.0) * night, 1.0);
   }`;
 
 export class Layers {
@@ -214,7 +222,7 @@ export class Layers {
     const view = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(earth.matrixWorld);
     const frustum = new THREE.Frustum().setFromProjectionMatrix(view);
     const eye = camera.position.clone().applyQuaternion(earth.quaternion.clone().invert());
-    const queue = [];
+    const queue = [], lit = [];
     for (const layer of Object.values(this.layers)) {
       for (const tile of layer.tiles.values()) if (tile.mesh) tile.mesh.visible = false;
       if (!layer.on || !this.exists) continue;
@@ -243,17 +251,39 @@ export class Layers {
             if (t.state === "new") queue.push([level + 1, layer, t, k]);
           }
         }
-        if (tile.state === "ready") tile.mesh.visible = true;
+        if (tile.state === "ready") {
+          tile.mesh.visible = true;
+          if (layer === this.layers.lights) lit.push([tile, level, x, y]);
+        }
         else if (tile.state === "new") queue.push([level, layer, tile, [level, x, y]]);
       };
       for (let y = 0; y < 2; y++) for (let x = 0; x < 4; x++) if (seen(keyOf(0, x, y), 0, x, y)) visit(0, x, y);
     }
+    for (const [tile, ...place] of lit) this.#shadeLights(tile, ...place);
     queue.sort((a, b) => a[0] - b[0]);
     for (const [, layer, tile, place] of queue) {
       if (this.loading >= MAX_LOADING) break;
       this.#load(layer, tile, place);
     }
     this.#evict();
+  }
+
+  // The relief layer lies under the night lights, so they shade themselves, with the finest relief loaded so far.
+  #shadeLights(tile, level, x, y) {
+    const { relief, within } = tile.mesh.lights.uniforms;
+    const { on, tiles } = this.layers.relief;
+    relief.value = null;
+    within.value.set(0, 0, 0);
+    for (let up = 0; on && up <= level; up++) {
+      const over = tiles.get(keyOf(level - up, x >> up, y >> up));
+      if (over?.state !== "ready") continue;
+      over.used = this.tick;
+      const scale = 1 / (1 << up);
+      const offset = (n) => (1 - scale + 675 * scale * (n & ((1 << up) - 1))) / 677; // tiles have a one-pixel border
+      relief.value = over.mesh.material.uniforms.map.value;
+      within.value.set(scale, offset(x), offset(y));
+      return;
+    }
   }
 
   #tile(layer, key) {
@@ -326,13 +356,15 @@ export class Layers {
     ]) {
       const mesh = new THREE.Mesh(shape.geometry, new THREE.ShaderMaterial({
         vertexShader: VERTEX, fragmentShader: this.shading + fragment,
-        uniforms: { map: { value: texture }, urban: this.urban, camera, sunward, clock, density },
+        uniforms: { map: { value: texture }, urban: this.urban, camera, sunward, clock, density,
+          turn: this.turn, relief: { value: null }, within: { value: new THREE.Vector3() } },
         transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
         stencilWrite: true, stencilFunc: THREE.EqualStencilFunc, stencilRef: 1, ...blend,
       }));
       mesh.frustumCulled = false;
       mesh.renderOrder = order;
       both.add(mesh);
+      both.lights = mesh.material; // the last one
     }
     this.group.add(both);
     return both;
