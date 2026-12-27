@@ -436,3 +436,19 @@ test("a metro area gives way to its cities as you zoom in", () => {
   assert.ok(closest.includes("Malibu"));
   assert.ok(Math.abs(leastPeople(6371 / 17) - 11e6) < 1);
 });
+
+test("cities fill empty country, but keep their distance from bigger ones", () => {
+  const cities = listCities(cityData, world.places).filter((c) => Number.isFinite(c.from));
+  const within = (place, [west, south, east, north], kmPerPixel) => cities.filter((c) => c.place === place && c.from <= 6371 / kmPerPixel
+    && c.at[0] > west && c.at[0] < east && c.at[1] > south && c.at[1] < north).map((c) => c.name);
+  const paris = within("France", [-0.75, 47.5, 3.3, 49.7], 0.35); // about 850 by 700 pixels
+  assert.ok(paris.length >= 10 && paris.length <= 20, paris.join(", "));
+  for (const c of ["Paris", "Le Mans", "Chartres", "Rouen"]) assert.ok(paris.includes(c), c);
+  // Once two cities of a country both show, they are never too close, so nothing has to give way as you zoom in.
+  const some = cities.filter((c) => c.place === "France").sort((a, b) => a.rank - b.rank).slice(0, 400);
+  some.forEach((c, i) => some.slice(0, i).forEach((d) => {
+    const scale = Math.max(c.from, d.from) * Math.PI / 180;
+    const px = [(c.at[0] - d.at[0]) * Math.cos(c.at[1] * Math.PI / 180) * scale, (c.at[1] - d.at[1]) * scale];
+    assert.ok(Math.hypot(px[0] / 135, px[1] / 80) > 0.99, `${c.name} and ${d.name}`);
+  }));
+});

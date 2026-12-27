@@ -43,6 +43,7 @@ DROP = {
     ("GB", "City of London"), ("US", "Downtown DC"), ("US", "North Stamford"), ("HK", "Victoria"), ("JP", "Aihara"),
     ("GN", "Camayenne"), ("IN", "Rasapudipalem"), ("IN", "Hanjishart"), ("IN", "Kanayannur"), ("PH", "Budta"),
     ("PH", "Malingao"), ("PH", "Mansilingan"), ("MY", "Kampung Baru Subang"), ("MY", "Kampung Larkin Lama"),
+    ("CN", "Chéngguān Qū"), ("GB", "Saint Peters"),
     ("JP", "Minato"), ("JP", "Shinagawa"), ("JP", "Kotō"), ("PS", "Battir"),
 }
 NUMBERED = r"(Paris|Marseille|Lyon) \d+"  # city districts of France

@@ -42,6 +42,8 @@ def tidy(name, country):
         return RENAME[country, name]
     if country == "KR":
         name = re.sub(r"-(si|gun|eup|dong)$", "", name)
+    if country == "CN":
+        name = name.removesuffix(" Chengguanzhen")  # "the county's main town"
     if country == "JP":
         name = name.removesuffix("-shi")
     if country in PLAIN:

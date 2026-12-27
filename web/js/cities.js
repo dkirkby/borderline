@@ -4,6 +4,8 @@ import { toVector, DEG } from "./geometry.js";
 const EARTH_KM = 6371;
 const APART = [135, 80]; // cities are left out if a bigger one is nearer than this across and up, in pixels
 const SPLIT_PX = 80;   // a metro area shows as the cities in it once its radius is this long on screen
+const FILL = 12;       // where there is room, name cities down to this fraction of the usual size ...
+const ROOMY = 0.3;     // ... if they are up to this much further apart than APART
 const DOT = 4;         // half the width of a dot and the space round it, in pixels
 const GAP = 7;         // from the middle of a dot to its label
 const HEIGHT = 14;     // of a line of type
@@ -16,12 +18,46 @@ const SIDES = {        // where a label can go: how far its middle is from the c
 export const leastPeople = (scale) => 11e6 * (EARTH_KM / scale / 17) ** 1.134;
 const scaleFor = (people) => EARTH_KM / 17 * (11e6 / Math.max(1, people)) ** (1 / 1.134);
 
+// How much more room than usual a city needs: none if it is big enough for this scale, then more the smaller it is.
+// Towns fill in empty country this way without crowding places that are full already.
+const roomFor = (people, scale) => 1 + ROOMY * Math.max(0, Math.log(leastPeople(scale) / people) / Math.log(FILL));
+
+// Hold back each city until it has room beside the bigger ones in its country. A city that is due to have a bigger one
+// appear too near it waits for that one, so zooming in never takes a name away. `cities` are one country's, biggest first.
+function spaceOut(cities) {
+  const cells = new Map(), cell = (lon, lat) => Math.floor(lon) * 1000 + Math.floor(lat);
+  cities.forEach((city, i) => {
+    const [lon, lat] = city.at, squash = Math.cos(lat * DEG);
+    const reach = Math.max(...APART) * (1 + ROOMY) / city.from / DEG; // degrees within which another could matter
+    const wide = reach / Math.max(0.05, squash);
+    const check = (other) => {
+      const east = Math.abs(((other.at[0] - lon + 540) % 360) - 180) * squash * DEG, north = (other.at[1] - lat) * DEG;
+      const apart = Math.max(1e-7, Math.hypot(east / APART[0], north / APART[1])); // at a scale of 1
+      if (apart * Math.max(city.from, other.from) >= 1 + ROOMY) return;
+      const enough = (scale) => apart * scale >= roomFor(city.weight, scale);
+      if (enough(Math.max(city.from, other.from))) return;
+      let low = Math.max(city.from, other.from), high = Math.max(low, 1 / apart) * (1 + ROOMY);
+      for (let n = 0; n < 12; n++) { const mid = Math.sqrt(low * high); if (enough(mid)) high = mid; else low = mid; }
+      city.from = high;
+    };
+    if ((2 * wide + 1) * (2 * reach + 1) > i) for (let j = 0; j < i; j++) check(cities[j]);
+    else {
+      for (let x = Math.floor(lon - wide); x <= lon + wide; x++) {
+        for (let y = Math.floor(lat - reach); y <= lat + reach; y++) for (const other of cells.get(x * 1000 + y) ?? []) check(other);
+      }
+    }
+    const key = cell(lon, lat);
+    if (cells.has(key)) cells.get(key).push(city); else cells.set(key, [city]);
+  });
+}
+
 // The cities of data/cities.json (see tools/build_cities.py) in one list, each with `from`, the least scale at
-// which it shows. The city that leads a metro area stands for all of it from far off. Closer in, the
+// which it can show. The city that leads a metro area stands for all of it from far off. Closer in, the
 // others appear and its label is left standing for the city alone.
 export function listCities(data, places) {
   const all = [];
   for (const [place, cities] of Object.entries(data)) {
+    const first = all.length;
     const add = ([name, lon, lat, people], weight, from) => {
       // A city state needs only one label until there is room for two.
       if (name === place) from = Math.max(from, 60 / (places[place].radius * DEG));
@@ -29,10 +65,11 @@ export function listCities(data, places) {
     };
     for (const city of cities) {
       const [,,, people, metro = people, radius, members = []] = city;
-      add(city, metro, scaleFor(metro));
+      add(city, metro, scaleFor(FILL * metro));
       const split = SPLIT_PX / (radius / EARTH_KM);
-      for (const m of members) add(m, m[3], Math.max(split, scaleFor(m[3])));
+      for (const m of members) add(m, m[3], Math.max(split, scaleFor(FILL * m[3])));
     }
+    spaceOut(all.slice(first).sort((a, b) => b.weight - a.weight));
   }
   all.sort((a, b) => b.weight - a.weight).forEach((c, i) => { c.rank = i; });
   return all.sort((a, b) => a.from - b.from);
@@ -92,7 +129,9 @@ export class CityLabels {
       const xy = project(v);
       // Go a little past the edges, so that a big city leaving the view doesn't let its neighbours pop up.
       if (!xy || xy.some((p, axis) => p < -APART[axis] || p > size[axis] + APART[axis])) continue;
-      if (spots.some((s) => Math.hypot((s[0] - xy[0]) / APART[0], (s[1] - xy[1]) / APART[1]) < 1)) continue;
+      const room = roomFor(city.weight, scale);
+      // spaceOut has seen to cities in the same country. Neighbours aren't always both showing.
+      if (spots.some((s) => s[2] !== city.place && Math.hypot((s[0] - xy[0]) / APART[0], (s[1] - xy[1]) / APART[1]) < room)) continue;
       const clear = (box) => !taken.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1]);
       const dot = [xy[0] - DOT, xy[1] - DOT, xy[0] + DOT, xy[1] + DOT];
       if (dots && !clear(dot)) continue;
@@ -115,7 +154,7 @@ export class CityLabels {
       el.classList.toggle("night", isNight(v));
       el.style.transform = `translate(${xy[0].toFixed(1)}px, ${xy[1].toFixed(1)}px)`;
       shown.set(city, { el, side });
-      spots.push(xy);
+      spots.push([...xy, city.place]);
     }
     for (const [city, { el }] of this.shown) if (!shown.has(city)) el.remove();
     this.shown = shown;

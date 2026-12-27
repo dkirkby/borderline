@@ -136,7 +136,8 @@ and big cities near the edge such as Kyoto beside Osaka, stay separate. The resu
 ones. Names, corrections and exceptions are in `tools/cities.py`.
 
 In `web/js/cities.js`, `leastPeople` sets how soon a city shows, `SPLIT_PX` how soon a metro area splits, and `APART` how
-much room a city keeps clear of smaller ones.
+much room a city keeps clear of smaller ones. Where there is empty space, smaller cities show sooner, down to 1/`FILL` of the
+usual size. The smaller they are, the more room they need, up to `ROOMY` more than usual.
 
 ### Map tiles
 
