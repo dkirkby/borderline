@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { Layers } from "./layers.js";
 import { Waterlines } from "./waterlines.js";
 import { CityLabels } from "./cities.js";
-import { fillGeometry, atlasGeometry, outlineGeometry, waterGeometry, toVector, DEG } from "./geometry.js";
+import { fillGeometry, atlasGeometry, outlineGeometry, pathGeometry, waterGeometry, toVector, DEG } from "./geometry.js";
 
 THREE.ColorManagement.enabled = false; // colours below are plain sRGB
 
@@ -105,6 +105,12 @@ const FILL = {
     }`,
 };
 
+// A whole body of water, let through more or less
+const SEA = {
+  vertexShader: SURFACE_VERTEX,
+  fragmentShader: FILL.fragmentShader.replace("uniform float opacity;", "uniform float opacity; uniform float strength;").replace(", opacity)", ", opacity * strength)"),
+};
+
 // Every country at once, for studying the map
 const ATLAS = {
   vertexShader: `attribute vec3 ink; varying vec3 vInk;` + SURFACE_VERTEX.replace("gl_Position", "vInk = ink; gl_Position"),
@@ -147,6 +153,10 @@ const LINE = {
     void main() { hideFarSide(normalize(vN)); gl_FragColor = vec4(color, opacity); }`,
 };
 
+const ANCHOR = `<svg viewBox="0 0 24 24"><path d="M12 7.5v13M7.5 11h9M4.5 14c.4 4 3.5 6.5 7.5 6.5s7.1-2.5 7.5-6.5"/><circle cx="12" cy="5" r="2.5"/></svg>`;
+const SHIP = `<svg viewBox="0 0 32 24"><path d="M2 14h28l-4 7H6z"/><path d="M6 14V8h5v6M13 14v-4h5v4M18 14v-4h5v4"/></svg>`;
+const SEA_STRENGTH = { active: 0.62, visited: 0.34, hint: 0.3 };
+
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
 export class Globe {
@@ -170,6 +180,8 @@ export class Globe {
       coasts: { value: 1 }, sunward: { value: new THREE.Vector3() }, clock: { value: 0 }, density: { value: this.renderer.getPixelRatio() } };
     this.places = new Map(); // name -> { fill, line, label }
     this.waters = new Map(); // name -> { mesh, label, from: [place] }
+    this.ports = new Map();  // name -> label
+    this.course = null;      // { line, core, ship, end, before } for Seafaring
     this.names = [];         // labels for unvisited places while studying: { label, radius }
     this.fades = new Set();
     this.layers = new Layers(this.shared, SHADING, () => this.invalidate());
@@ -214,6 +226,10 @@ export class Globe {
     for (const { mesh, label } of this.waters.values()) { this.#drop(mesh); label.remove(); }
     this.places.clear();
     this.waters.clear();
+    for (const label of this.ports.values()) label.remove();
+    this.ports.clear();
+    this.showCourse(null);
+    this.waiting = [];
     this.fades.clear();
     this.invalidate();
   }
@@ -303,9 +319,9 @@ export class Globe {
 
   // Fill in and name every country, or go back to showing only visited ones. With `waters`,
   // also colour the sea, name every body of water and draw the lines between them.
-  study(on, waters = false) {
+  study(on, waters = false, canals = {}) {
     waters &&= on;
-    if (on === !!this.studying && waters === !!this.seas) return;
+    if (on === !!this.studying && waters === !!this.seas && !Object.keys(canals).length) return;
     if (on !== !!this.studying) this.#showAtlas(on);
     this.studying = on;
     this.seas = waters;
@@ -328,7 +344,7 @@ export class Globe {
       return { label, radius: p.radius, place: kind === "place" && name };
     });
     this.names = [...(on ? name(this.world.places, "place", this.places) : []),
-      ...(waters ? name(this.world.waters, "water", this.waters) : [])];
+      ...(waters ? name({ ...this.world.waters, ...canals }, "water", this.waters) : [])];
     this.#drawBorders();
   }
 
@@ -401,6 +417,105 @@ export class Globe {
     }
   }
 
+  // ---- seafaring
+
+  // Colour in a whole body of water, or a canal's banks. `sea` has the shapes, and `at` is where to put the name.
+  showSea(name, style, sea, at) {
+    let item = this.waters.get(name);
+    if (!item) {
+      const canal = name in sea.canals;
+      const color = { value: new THREE.Color(canal ? "#2f7fae" : "#5b9fc4") };
+      const mesh = canal
+        ? new THREE.Mesh(pathGeometry(sea.canalPath(name)), this.#material(LINE, { color, opacity: { value: 0 }, width: { value: 9 }, coasts: { value: 1 }, pixels: this.shared.pixels }))
+        : new THREE.Mesh(fillGeometry(sea.shapes[name]), this.#material(SEA, { color, opacity: { value: 0 }, strength: { value: 0 } }));
+      mesh.renderOrder = canal ? 3.1 : 1;
+      mesh.frustumCulled = false;
+      this.earth.add(mesh);
+      this.#fadeIn(mesh);
+      item = { mesh, label: this.#label(name, "water", at), from: [], sea };
+      this.waters.set(name, item);
+    }
+    if (item.mesh.material.uniforms.strength) item.mesh.material.uniforms.strength.value = SEA_STRENGTH[style];
+    item.label.at = toVector(...at);
+    item.label.el.dataset.style = style;
+    item.label.text.textContent = name;
+    item.label.order = ++this.labelOrder;
+    this.invalidate();
+  }
+
+  // Fill in countries a few at a time, nearest to `from` first, so that a big ocean doesn't stop the game.
+  showPlacesSoon(names, from) {
+    const here = toVector(...from);
+    const far = (name) => here.angleTo(toVector(...this.world.places[name].at));
+    this.waiting = names.filter((n) => !this.places.get(n)?.filled || this.places.get(n).style === "target").sort((a, b) => far(a) - far(b));
+    this.invalidate();
+  }
+
+  #fillWaiting() {
+    const start = performance.now();
+    while (this.waiting?.length && performance.now() - start < 8) this.showPlace(this.waiting.shift(), "visited");
+    if (this.waiting?.length) this.invalidate();
+  }
+
+  // Mark a port with an anchor and its name.
+  showPort(name, at) {
+    if (this.ports.has(name)) return;
+    const label = this.#label(name, "port", at);
+    label.el.firstChild.innerHTML = ANCHOR;
+    this.ports.set(name, label);
+    this.invalidate();
+  }
+
+  hidePort(name) {
+    this.ports.get(name)?.remove();
+    this.ports.delete(name);
+    this.invalidate();
+  }
+
+  // Draw a ship's course, with the ship at the end of it unless it has come to port. Pass null for none.
+  showCourse(points, inPort = false) {
+    if (this.course) {
+      this.#drop(this.course.line);
+      this.course.core.removeFromParent(); // shares its geometry with the line
+      this.course.core.material.dispose();
+      this.course.ship?.remove();
+      this.course = null;
+    }
+    if (points) {
+      const geometry = pathGeometry(points);
+      const line = (color, width, order) => {
+        const mesh = new THREE.Mesh(geometry, this.#material(LINE, {
+          color: { value: new THREE.Color(color) }, opacity: { value: 1 }, width: { value: width }, coasts: { value: 1 }, pixels: this.shared.pixels,
+        }));
+        mesh.renderOrder = order;
+        mesh.frustumCulled = false;
+        this.earth.add(mesh);
+        return mesh;
+      };
+      this.course = { line: line("#fffdf6", 5.5, 5), core: line("#b3362f", 2.6, 5.1), before: toVector(...points.at(-3)) };
+      if (!inPort) {
+        this.course.ship = this.#label("", "ship", points.at(-1));
+        this.course.ship.el.firstChild.innerHTML = SHIP;
+      }
+    }
+    this.invalidate();
+  }
+
+  // Show where ship canals run, given as { name: points }, or null to hide them.
+  setCanals(paths) {
+    for (const mesh of this.canals ?? []) this.#drop(mesh);
+    this.canals = Object.values(paths ?? {}).flatMap((points) => [["#fffdf6", 4.6, 3.2], ["#2f7fae", 2.4, 3.3]].map(([color, width, order]) => {
+      const mesh = new THREE.Mesh(pathGeometry(points), this.#material(LINE, {
+        color: { value: new THREE.Color(color) }, opacity: { value: 1 }, width: { value: width }, coasts: { value: 1 }, pixels: this.shared.pixels,
+      }));
+      mesh.renderOrder = order;
+      mesh.frustumCulled = false;
+      this.earth.add(mesh);
+      return mesh;
+    }));
+    this.invalidate();
+  }
+
   hide(name) {
     const place = this.places.get(name), water = this.waters.get(name);
     if (place) {
@@ -417,6 +532,7 @@ export class Globe {
   settle(name) {
     if (this.places.has(name)) this.showPlace(name, "visited");
     const water = this.waters.get(name);
+    if (water?.mesh.material.uniforms.strength) water.mesh.material.uniforms.strength.value = SEA_STRENGTH.visited;
     if (water) { water.label.el.dataset.style = "visited"; water.label.text.textContent = name; this.invalidate(); }
   }
 
@@ -583,6 +699,7 @@ export class Globe {
   }
 
   #frame(now) {
+    this.#fillWaiting();
     if (this.flight) {
       const f = this.flight, t = Math.min(1, (now - f.start) / f.ms), k = ease(t);
       this.earth.quaternion.slerpQuaternions(f.q0, f.q1, k);
@@ -664,6 +781,27 @@ export class Globe {
     const taken = [];
     const isNight = (at) => !!this.sunward && at.dot(this.sunward) < -0.11; // halfway into the shadow
     const pxPerRadian = this.size[1] / 2 / this.half[1] / this.height;
+    const project = (label) => {
+      const xy = this.project(label.at);
+      label.el.hidden = !xy;
+      if (xy) label.el.style.transform = `translate(${xy[0].toFixed(1)}px, ${xy[1].toFixed(1)}px)`;
+      return xy;
+    };
+    const ship = this.course?.ship, ahead = ship && project(ship);
+    if (ahead) {
+      const before = this.project(this.course.before);
+      ship.el.classList.toggle("west", !!before && before[0] > ahead[0]);
+      taken.push([ahead[0] - 17, ahead[1] - 15, ahead[0] + 17, ahead[1] + 13]);
+    }
+    for (const label of this.ports.values()) { // always shown, with the name under the anchor
+      const xy = project(label);
+      if (!xy) continue;
+      label.text.measured ??= { w: label.text.offsetWidth, h: label.text.offsetHeight };
+      const { w, h } = label.text.measured;
+      label.el.classList.toggle("night", isNight(label.at));
+      taken.push([xy[0] - 13, xy[1] - 13, xy[0] + 13, xy[1] + 13], [xy[0] - w / 2 - 3, xy[1] + 12, xy[0] + w / 2 + 3, xy[1] + 12 + h]);
+    }
+    const marks = [...taken].sort((a, b) => a[1] - b[1]);
     const items = [
       ...[...this.places].map(([place, p]) => ({ ...p.label, place: p.filled && place, px: p.radius * DEG * pxPerRadian })),
       ...[...this.waters.values()].map((w) => ({ ...w.label, px: Infinity })),
@@ -683,6 +821,9 @@ export class Globe {
       if (text.measured?.key !== key) text.measured = { key, w: text.offsetWidth, h: text.offsetHeight };
       const { w, h } = text.measured;
       if (place && !tiny && this.citiesOn && this.cities) xy[1] += this.cities.makeRoom(place, xy, w, h, pxPerRadian, (v) => this.project(v));
+      if (active) { // shown whatever is in the way, so step down past any ship or port
+        for (const m of marks) if (Math.abs(xy[0] - (m[0] + m[2]) / 2) < (w + m[2] - m[0]) / 2 && xy[1] + h / 2 > m[1] && xy[1] - h / 2 < m[3]) xy[1] = m[3] + h / 2 + 1;
+      }
       const top = tiny ? xy[1] + 8 : xy[1] - h / 2;
       const box = [xy[0] - w / 2 - 3, top, xy[0] + w / 2 + 3, top + h];
       const clash = taken.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1]);

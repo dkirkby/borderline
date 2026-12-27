@@ -136,15 +136,16 @@ export class NameIndex {
     return (all.length <= limit ? all : all.filter(([, n]) => n > 1).slice(0, limit)).map(([offer]) => offer);
   }
 
-  // Like `lookup`, for a game that leaves out bodies of water. A name that means, or looks most
-  // like, one of those gives { water: name } rather than being forced onto a country.
-  lookupPlace(text) {
+  // Like `lookup`, for a game played with only countries or, with `land` false, only bodies of water. A name that
+  // means, or looks most like, the other kind gives { other: name } rather than being forced onto one that counts.
+  lookupOnly(text, land) {
+    const counts = (entry) => (entry.kind === "place") === land;
     const found = this.lookup(text);
-    if (found.match) return found.match.kind === "place" ? found : { water: found.match.name };
+    if (found.match) return counts(found.match) ? found : { other: found.match.name };
     if (!found.choices) return found;
-    const places = found.choices.filter((name) => this.lookup(name).match.kind === "place");
-    if (!places.length) return { water: found.choices[0] };
-    return places.length > 1 ? { choices: places } : { match: this.lookup(places[0]).match, corrected: true };
+    const names = found.choices.filter((name) => counts(this.lookup(name).match));
+    if (!names.length) return { other: found.choices[0] };
+    return names.length > 1 ? { choices: names } : { match: this.lookup(names[0]).match, corrected: true };
   }
 
   // -> { match: { name, kind, members? }, corrected? } | { choices: [name, ...] } | {}

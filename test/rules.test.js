@@ -65,11 +65,12 @@ test("moving by land, by sea, and being refused", () => {
   assert.match(go(g, "Portugal").text, /no coast/);
   const overland = go(g, "Tunisia"); // close by, but Italy is joined to it by land
   assert.deepEqual([overland.ok, overland.counted], [false, true]);
-  assert.match(overland.text, /from Italy to Tunisia by land/);
+  assert.equal(overland.text, "You can get from Italy to Tunisia by land, but they do not share a land border.");
+  assert.match(go(g, "France").text, /^Italy and France share a land border/); // neighbors, but not across the sea
   const landed = go(g, "Malta");
   assert.ok(landed.ok && landed.km < 200);
   assert.equal(g.steps, 3);
-  assert.equal(g.misses, 3);
+  assert.equal(g.misses, 4);
   assert.equal(g.status, "won");
 });
 
@@ -302,7 +303,7 @@ test("without waters, one move crosses a single body of water", () => {
   assert.match(no("Brazil", "Senegal").text, /Too far: Senegal is 1,887 km from Brazil/);
   assert.match(no("Croatia", "Malta").text, /neither a land border nor a body of water/); // Adriatic, then Mediterranean
   assert.equal(no("Croatia", "Malta").counted, true);
-  assert.match(no("Italy", "Tunisia").text, /by land/);
+  assert.equal(no("Palestine", "Syria").text, "You can get from Palestine to Syria by land, but they do not share a land border.");
   // exactly the pairs that could be crossed by naming one water, plus land borders
   for (const [name, { borders }] of Object.entries(world.places)) {
     const across = atlas.crossings[name].flatMap((w) => atlas.landings[w][name]);
@@ -313,11 +314,11 @@ test("without waters, one move crosses a single body of water", () => {
 
 test("without waters, their names are recognised but not accepted", () => {
   for (const [typed, water] of [["north sea", "North Sea"], ["english chanel", "English Channel"], ["Atlantic", "Atlantic Ocean"]]) {
-    assert.deepEqual(names.lookupPlace(typed), { water });
+    assert.deepEqual(names.lookupOnly(typed, true), { other: water });
   }
-  assert.equal(names.lookupPlace("Kirgistan").match.name, "Kyrgyzstan");
-  assert.deepEqual(names.lookupPlace("Nigera").choices.sort(), ["Niger", "Nigeria"]);
-  for (const name of Object.keys(world.places)) assert.equal(names.lookupPlace(name).match.name, name);
+  assert.equal(names.lookupOnly("Kirgistan", true).match.name, "Kyrgyzstan");
+  assert.deepEqual(names.lookupOnly("Nigera", true).choices.sort(), ["Niger", "Nigeria"]);
+  for (const name of Object.keys(world.places)) assert.equal(names.lookupOnly(name, true).match.name, name);
 });
 
 test("the Earth clock runs a day a minute from the start of 2027", () => {

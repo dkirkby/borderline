@@ -107,14 +107,25 @@ export function outlineGeometry(polygons, closed = true, shores = null) {
     }
     if (!coast.includes(0, first)) coast.fill(2, first);
   }
+  const g = edges(from, to, coast);
+  g.userData.coastal = coast.some((c) => c > 0);
+  g.userData.starts = starts;
+  return g;
+}
+
+// An open line through points given as [lon, lat]
+export function pathGeometry(points) {
+  const v = points.map((p) => toVector(...p).toArray());
+  return edges(v.slice(0, -1).flat(), v.slice(1).flat(), new Array(v.length - 1).fill(0));
+}
+
+function edges(from, to, coast) {
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute([0, -0.5, 0, 1, -0.5, 0, 1, 0.5, 0, 0, 0.5, 0], 3));
   g.setIndex([0, 1, 2, 0, 2, 3]);
   g.setAttribute("from", new THREE.InstancedBufferAttribute(new Float32Array(from), 3));
   g.setAttribute("to", new THREE.InstancedBufferAttribute(new Float32Array(to), 3));
   g.setAttribute("coast", new THREE.InstancedBufferAttribute(new Float32Array(coast), 1));
-  g.userData.coastal = coast.some((c) => c > 0);
-  g.userData.starts = starts;
   g.instanceCount = from.length / 3;
   return g;
 }

@@ -41,6 +41,25 @@ restart.
 - A hint picks a country if one lies on a route within 2 steps of the shortest, otherwise a body of water.
 - **Study the map** also names every body of water and draws the lines between them.
 
+### Seafaring
+
+This menu option swaps countries for ports: sail from one major port to another, naming only bodies of water.
+
+- An anchor marks the port you start from, and its country is filled in. Name the body of water it is on, then one that
+  adjoins that, and so on. You arrive when you name the water your destination is on.
+- Every country with a coast on a water you have sailed is filled in. There is no distance limit, and going back is a
+  move like any other.
+- The **Suez Canal** and **Panama Canal** are drawn on the map and count as bodies of water, in this mode only.
+- A ship shows where you are, at the end of a course drawn through the waters you named. Its last stretch can shift when you
+  name the next water.
+- Some ports accept more than one water, such as the Yangtze River or the East China Sea for Shanghai.
+- Naming a water that doesn't adjoin yours is a miss. Naming a country, or a bigger water than the one there, costs nothing.
+- With `?from=Houston&to=Vancouver` in the address, the first game is between those ports.
+
+The ports are the 50 busiest by total cargo in the American Association of Port Authorities' 2016 ranking, the newest full
+list found. It leaves out some big Chinese ports, such as Tangshan. Amsterdam is left out here because ships only reach it
+by a canal. River ports, such as Antwerp and Hamburg, are kept.
+
 ## Map layers
 
 These menu options are remembered on each device. All are off at first except water lines:
@@ -87,6 +106,7 @@ needed. **Compact letter pad** in the menu turns it off.
 | File | What it does |
 |---|---|
 | `web/js/rules.js` | Rules, route finding, choosing rounds. No page code |
+| `web/js/voyage.js` | Seafaring: its rules, and the ship's course |
 | `web/js/names.js` | Matches typed names: aliases, accents, small typos |
 | `web/js/globe.js` | three.js globe, general perspective view, versor drag, zoom, labels |
 | `web/js/sun.js` | Turns game time into a date and the sun's position |
@@ -97,7 +117,7 @@ needed. **Compact letter pad** in the menu turns it off.
 | `web/js/waterlines.js` | Draws the rings along the coasts |
 | `web/js/geometry.js` | Outlines and coasts to meshes on the sphere |
 | `web/js/main.js` | Connects the game to the page |
-| `test/rules.test.js` | `npm test` |
+| `test/` | `npm test` |
 
 ## Map data
 
@@ -119,6 +139,16 @@ Names sit where Natural Earth puts them. A country merged from several of its un
 `shores()` in the same file works out which edges of each outline are coast, for the water lines. Neighbours share their
 borders exactly, so an edge that only one country has is coast. It leaves out river mouths under 3 km wide and a few gaps
 between borders on land, such as Bir Tawil between Egypt and Sudan.
+
+### Ports and sea lanes
+
+`web/data/sea.json` is loaded when Seafaring is first turned on. To rebuild it, after `build_data.py` (about six minutes):
+
+    .venv/bin/python tools/build_sea.py
+
+Ports, canals and the points ships pass on their way into port are in `tools/ports.py`. The script finds which waters adjoin
+and, inside each one, lanes between its neighbours, ports and middle that keep off the land. The game joins those up for the
+waters you name, then smooths the result. A course can still brush a small island or a very narrow strait.
 
 ### Cities
 
@@ -173,4 +203,5 @@ The code is under the [MIT License](LICENSE). It includes [three.js](https://thr
   Observatory
 - Cities: [GeoNames](https://www.geonames.org), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), with names tidied,
   some populations corrected and cities grouped into metro areas. Metro populations: Natural Earth
+- Ports: ranked by the American Association of Port Authorities, World Port Rankings 2016
 - Elevation: [ETOPO 2022](https://doi.org/10.25921/fd45-gt74), NOAA National Centers for Environmental Information

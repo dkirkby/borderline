@@ -6,6 +6,15 @@ export const MAX_CROSSING_KM = 1300;
 const HINT_DETOUR = 2;
 const HINT_BUDGET = 3000; // places to try per route when weighing up a hint
 
+// Whether `water` is commonly thought of as part of the water or group called `bigger`.
+export function isWithin({ waters, groups }, water, bigger) {
+  const group = Object.entries(groups).find(([, g]) => g.members.includes(bigger))?.[0];
+  for (let w = waters[water]?.within; w; w = waters[w]?.within) {
+    if (w === bigger || w === group || groups[bigger]?.members.includes(w)) return true;
+  }
+  return false;
+}
+
 // With `waters` on, a crossing is two moves: into a named body of water, then onto land. With it
 // off, a crossing is one move straight to the far coast, over any single body of water.
 // Either way, it can only end somewhere that no chain of land borders leads to from the coast it left.
@@ -67,15 +76,6 @@ export class Atlas {
   kmAcross(from, to) {
     const all = this.watersOf[from].map((w) => this.waters[w].km[from][to]).filter((km) => km !== undefined);
     return all.length ? Math.min(...all) : undefined;
-  }
-
-  // Whether `water` is commonly thought of as part of the water or group called `bigger`.
-  isWithin(water, bigger) {
-    const group = Object.entries(this.groups).find(([, g]) => g.members.includes(bigger))?.[0];
-    for (let w = this.waters[water]?.within; w; w = this.waters[w]?.within) {
-      if (w === bigger || w === group || this.groups[bigger]?.members.includes(w)) return true;
-    }
-    return false;
   }
 
   // Steps to `target` from everywhere, ignoring that waters get used up. This never
@@ -191,7 +191,7 @@ export class Game {
     if (kind === "water") {
       if (this.at in waters[name].km) return null;
       const said = entry.said ?? name;
-      if (this.atlas.watersOf[this.at].some((w) => this.atlas.isWithin(w, said))) {
+      if (this.atlas.watersOf[this.at].some((w) => isWithin(this.atlas, w, said))) {
         return { text: `On this map, ${the(this.at)} touches only smaller waters split off from ${the(said)}. Name one of those.`, free: true };
       }
       return { text: `${cap(the(this.at))} ${has(this.at)} no coast on ${the(said)}.` };
@@ -200,7 +200,7 @@ export class Game {
       if (name === this.at) return null; // turning back to the coast just left
       const km = waters[this.sea].km[this.at][name];
       if (km === undefined) return { text: `${cap(the(name))} ${has(name)} no coast on ${the(this.sea)}.` };
-      if (this.atlas.byLand(this.at, name)) return { text: overland(this.at, name) };
+      if (this.atlas.byLand(this.at, name)) return { text: this.#overland(this.at, name) };
       if (km > maxKm) {
         return { text: `Too far: ${the(name)} is ${km.toLocaleString("en")} km from ${the(this.at)} across ${the(this.sea)}. ` +
                        `The limit is ${maxKm.toLocaleString("en")} km.` };
@@ -209,7 +209,7 @@ export class Game {
     }
     if (this.atlas.nextTo[this.at].includes(name)) return null;
     if (!this.atlas.namesWaters) {
-      if (this.atlas.byLand(this.at, name)) return { text: overland(this.at, name) };
+      if (this.atlas.byLand(this.at, name)) return { text: this.#overland(this.at, name) };
       const km = this.atlas.kmAcross(this.at, name);
       return { text: km === undefined
         ? `${cap(the(this.at))} and ${the(name)} share neither a land border nor a body of water.`
@@ -217,6 +217,13 @@ export class Game {
           `The limit is ${maxKm.toLocaleString("en")} km.` };
     }
     return { text: `${cap(the(name))} ${isPlural(name) ? "don’t" : "doesn’t"} share a land border with ${the(this.at)}.` };
+  }
+
+  // Why water can't be crossed between two places on the same landmass. From the sea, the two may well be neighbors.
+  #overland(from, to) {
+    return this.atlas.places[from].borders.includes(to)
+      ? `${cap(the(from))} and ${the(to)} share a land border, so you can’t cross water between them.`
+      : `You can get from ${the(from)} to ${the(to)} by land, but they do not share a land border.`;
   }
 
   // A good next move, as { name, kind }, or null. Prefers a country, and suggests water only
@@ -314,8 +321,7 @@ export function pickRound(atlas, { min = 3, max = 8, random = Math.random } = {}
 // ---- small words
 
 const PLURAL = /(Islands|Emirates|States|Netherlands|Philippines|Bahamas|Maldives|Seychelles|Comoros|Grenadines|Territories|Lands)$/;
-const WITH_THE = /(Islands|Emirates|United States|Netherlands|Philippines|Bahamas|Maldives|Seychelles|Comoros|Republic|Kingdom|Lands|Territory|Republic of the Congo|DR Congo|Gambia|Isle of Man|Sea|Ocean|Gulf|Channel|Strait|Passage|Bight|River|Lagoon|Reef|Passages|Skagerrak|Kattegat|Bab-el-Mandeb|Río de la Plata|Bosporus|Dardanelles|Øresund)$/;
-const overland = (from, to) => `You can get from ${the(from)} to ${the(to)} by land, so you can’t cross water between them.`;
+const WITH_THE = /(Islands|Emirates|United States|Netherlands|Philippines|Bahamas|Maldives|Seychelles|Comoros|Republic|Kingdom|Lands|Territory|Republic of the Congo|DR Congo|Gambia|Isle of Man|Sea|Ocean|Gulf|Channel|Canal|Strait|Passage|Bight|River|Lagoon|Reef|Passages|Skagerrak|Kattegat|Bab-el-Mandeb|Río de la Plata|Bosporus|Dardanelles|Øresund)$/;
 const isPlural = (name) => PLURAL.test(name) && !/^United/.test(name);
 const has = (name) => (isPlural(name) ? "have" : "has");
 export const cap = (s) => s[0].toUpperCase() + s.slice(1);
