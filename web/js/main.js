@@ -574,13 +574,13 @@ function setUpLayers() {
     if (box.checked) set(true);
   };
   option("show-clock", "clock", (on) => { globe.setSun(on ? sun : null); updatePause(); });
-  option("show-borders", "borders", (on) => globe.setBorders(on));
+  option("show-borders", "borders", (on) => globe.setBorders(on), true);
   option("show-target", "target", (on) => {
     drawTarget();
     if (!on || game?.status !== "playing") return;
     if (game.seafaring) globe.flyToBoth(frameOfShip(), { at: sea.ports[game.target].at, radius: 5 });
     else globe.flyToBoth(world.places[game.at], world.places[game.target]);
-  });
+  }, true);
   option("show-waterlines", "waterlines", (on) => globe.setWaterlines(on), true);
 }
 

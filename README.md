@@ -62,7 +62,7 @@ by a canal. River ports, such as Antwerp and Hamburg, are kept.
 
 ## Map layers
 
-These menu options are remembered on each device. All are off at first except water lines:
+These menu options are remembered on each device. Water lines, All borders and Target are on at first, and the rest off:
 
 - **Water lines** draws rings that drift out from the coasts of the countries you have visited, as on old engraved maps.
   They show where a country meets the sea, but not which sea, and take the place of a line along the coast. Stretches of land border get none, and the rings stand still
