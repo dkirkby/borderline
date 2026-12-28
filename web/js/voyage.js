@@ -15,7 +15,7 @@ export class Sea {
     this.canals = data.canals;
     this.shapes = data.shapes;
     this.waters = {};
-    for (const [name, w] of Object.entries(world.waters)) this.waters[name] = { ...w, coasts: Object.keys(w.km) };
+    for (const [name, w] of Object.entries(world.waters)) this.waters[name] = { ...w, coasts: Object.keys(w.at) };
     Object.assign(this.waters, data.canals);
     this.nodes = [];
     for (let i = 0; i < data.nodes.length; i += 2) this.nodes.push([data.nodes[i] / 1000, data.nodes[i + 1] / 1000]);

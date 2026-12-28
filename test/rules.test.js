@@ -11,18 +11,23 @@ const three = new URL("../web/vendor/three.module.js", import.meta.url).href;
 registerHooks({ resolve: (name, context, next) => (name === "three" ? { url: three, shortCircuit: true } : next(name, context)) });
 const { outlineGeometry } = await import("../web/js/geometry.js");
 
-const world = JSON.parse(readFileSync(new URL("../web/data/world.json", import.meta.url)));
+const read = (name) => JSON.parse(readFileSync(new URL(`../web/data/${name}.json`, import.meta.url)));
+const world = { ...read("world"), distances: read("distances") };
 const atlas = new Atlas(world, { waters: true });
 const direct = new Atlas(world); // bodies of water are crossed without naming them
 const names = new NameIndex(world);
 const go = (game, text) => game.move(game.resolve(names.lookup(text).match).entry);
 
-test("borders and distances are symmetric", () => {
+test("borders are symmetric, and every place has a row of distances", () => {
   for (const [a, p] of Object.entries(world.places)) {
     for (const b of p.borders) assert.ok(world.places[b].borders.includes(a), `${a}-${b}`);
   }
-  for (const w of Object.values(world.waters)) {
-    for (const [a, row] of Object.entries(w.km)) for (const b in row) assert.equal(row[b], w.km[b][a]);
+  const { names, km } = world.distances;
+  assert.deepEqual([...names].sort(), Object.keys(world.places).sort());
+  km.forEach((row, i) => assert.equal(row.length, i));
+  // Anywhere on a body of water has a coast to measure from.
+  for (const w in world.waters) for (const a of atlas.coasts(w)) for (const b of atlas.coasts(w)) {
+    if (a !== b) assert.ok(atlas.km(a, b) !== null && atlas.km(a, b) === atlas.km(b, a), `${a}-${b}`);
   }
 });
 
@@ -35,13 +40,25 @@ test("known neighbours", () => {
   assert.ok(!world.places.Namibia.borders.includes("Zimbabwe"));
 });
 
-test("known crossings", () => {
-  const km = (w, a, b) => world.waters[w].km[a]?.[b];
-  const near = (x, want, tol) => assert.ok(Math.abs(x - want) <= tol, `${x} vs ${want}`);
-  near(km("English Channel", "France", "United Kingdom"), 33, 2);
-  near(km("Tasman Sea", "Australia", "New Zealand"), 1248, 5);
-  near(km("Mozambique Channel", "Madagascar", "Mozambique"), 415, 15);
-  assert.ok(km("North Atlantic Ocean", "Brazil", "Senegal") > 1000);
+test("known distances between coasts", () => {
+  const near = (a, b, want, tol) => assert.ok(Math.abs(atlas.km(a, b) - want) <= tol, `${a}-${b}: ${atlas.km(a, b)} vs ${want}`);
+  near("France", "United Kingdom", 33, 2);
+  near("Madagascar", "Mozambique", 415, 15);
+  near("Canada", "Greenland", 20, 2);
+  near("Russia", "United States", 4, 1);
+  near("Australia", "New Zealand", 616, 2); // between islands far to the south of both
+  assert.ok(atlas.km("Brazil", "Senegal") > 1800);
+  assert.equal(atlas.km("Chad", "France"), null);
+});
+
+test("distance is measured where two coasts are closest, whichever water they share", () => {
+  const g = new Game(atlas, "Canada", "Greenland"); // far apart on the Atlantic, but not in the Arctic
+  go(g, "Atlantic");
+  assert.deepEqual(go(g, "Greenland"), { ok: true, km: 19 });
+  assert.deepEqual(go(new Game(direct, "Kiribati", "Fiji"), "Marshall Islands"), { ok: true, km: 340 });
+  assert.equal(go(new Game(direct, "Iceland", "Chad"), "United Kingdom").ok, true); // 697 km
+  assert.equal(go(new Game(direct, "Maldives", "Chad"), "Sri Lanka").text,
+    "Too far: Sri Lanka is 706 km from the Maldives, coast to coast. The limit is 700 km.");
 });
 
 test("landlocked countries touch only the Caspian, if any water", () => {
@@ -90,9 +107,9 @@ test("water is only crossed to places land borders don't lead to", () => {
   assert.ok(joined("Portugal", "South Africa") && joined("Canada", "Argentina") && joined("Haiti", "Dominican Republic"));
   assert.ok(!joined("France", "United Kingdom") && !joined("Russia", "United States") && !joined("Cuba", "Haiti"));
   for (const rules of [atlas, direct]) {
-    for (const [w, rows] of Object.entries(rules.landings)) {
+    for (const rows of Object.values(rules.landings)) {
       for (const [from, tos] of Object.entries(rows)) {
-        for (const to of tos) assert.ok(!joined(from, to) && world.waters[w].km[from][to] <= 1300, `${from}-${to}`);
+        for (const to of tos) assert.ok(!joined(from, to) && rules.km(from, to) <= 700, `${from}-${to}`);
       }
     }
   }
@@ -106,16 +123,16 @@ test("water is only crossed to places land borders don't lead to", () => {
 
 test("a landmass can only be returned to where it was left", () => {
   const land = (name) => ({ name, kind: "place" });
-  const g = new Game(direct, "Turkey", "France");
-  assert.ok(g.best.length === 5 && !g.best.includes("Malta"));
+  const g = new Game(direct, "Greece", "Tunisia");
+  assert.ok(g.best.length > 3 && !g.best.includes("Malta"));
   assert.ok(go(g, "Malta").ok);
   const no = go(g, "Italy");
   assert.deepEqual([no.ok, no.counted], [false, true]);
-  assert.equal(no.text, "You left Afro-Eurasia from Turkey, so you can only return to it there.");
-  assert.deepEqual(g.hint(), land("Turkey"));
-  assert.ok(go(g, "Turkey").ok);
-  assert.ok(go(g, "Greece").ok && go(g, "Malta").ok); // leaving from somewhere else is a fresh start
-  assert.equal(go(g, "Turkey").ok, false);
+  assert.equal(no.text, "You left Afro-Eurasia from Greece, so you can only return to it there.");
+  assert.deepEqual(g.hint(), land("Greece"));
+  assert.ok(go(g, "Greece").ok);
+  for (const name of ["Albania", "Montenegro", "Croatia", "Slovenia", "Italy", "Malta"]) assert.ok(go(g, name).ok, name);
+  assert.equal(go(g, "Greece").ok, false); // leaving from somewhere else is a fresh start
   // Going back to where you started from undoes a crossing, and lets you leave again another way.
   const uk = new Game(direct, "United Kingdom", "Mongolia");
   for (const name of ["France", "United Kingdom", "Norway", "Sweden"]) assert.ok(go(uk, name).ok, name);
@@ -132,14 +149,14 @@ test("a landmass can only be returned to where it was left", () => {
 
 test("the player is warned before leaving a landmass for an island", () => {
   const warn = (from, to, target = "Chad", rules = direct) => new Game(rules, from, target).caution({ name: to, kind: "place" });
-  assert.equal(warn("Turkey", "Malta"), "Going to Malta takes you off Afro-Eurasia (Africa, Asia and Europe). " +
-    "From there, you can only continue to a different landmass, or go back to Turkey.");
+  assert.equal(warn("Greece", "Malta"), "Going to Malta takes you off Afro-Eurasia (Africa, Asia and Europe). " +
+    "From there, you can only continue to a different landmass, or go back to Greece.");
   assert.match(warn("United States", "Cuba"), /off the Americas\. .* back to the United States\.$/);
-  assert.equal(warn("Turkey", "Greece"), null);        // by land
-  assert.equal(warn("Turkey", "Malta", "Malta"), null); // arriving
+  assert.equal(warn("Greece", "Turkey"), null);        // by land
+  assert.equal(warn("Greece", "Malta", "Malta"), null); // arriving
   assert.equal(warn("Russia", "United States"), null); // not an island
   assert.equal(warn("Cuba", "Jamaica"), null);         // nowhere else on Cuba to go back to
-  assert.equal(warn("Turkey", "Iceland"), null);       // not a legal move
+  assert.equal(warn("Turkey", "Malta"), null);         // too far
   const back = new Game(direct, "United Kingdom", "Chad");
   go(back, "France");
   assert.equal(back.caution({ name: "United Kingdom", kind: "place" }), null); // going back
@@ -254,9 +271,8 @@ test("Western Sahara is the whole territory, up to its border near 27.67 N", () 
   assert.deepEqual(world.places["Western Sahara"].borders, ["Algeria", "Mauritania", "Morocco"]);
   assert.deepEqual(world.places.Morocco.borders, ["Algeria", "Spain", "Western Sahara"]);
   // Its coast faces the Canary Islands, and Morocco no longer reaches Senegal.
-  const { km } = world.waters["North Atlantic Ocean"];
-  assert.ok(km["Western Sahara"].Spain < 150);
-  assert.ok(km.Morocco.Senegal > 1300);
+  assert.ok(atlas.km("Western Sahara", "Spain") < 150);
+  assert.ok(atlas.km("Morocco", "Senegal") > 1200);
 });
 
 test("waters are split as Natural Earth splits them", () => {
@@ -358,15 +374,15 @@ test("coming home without going round, or the wrong way round, is not enough", (
 });
 
 test("around the world, a landmass can be returned to only from the other side", () => {
-  const g = new Game(round, "Turkey", "Turkey", 1);
+  const g = new Game(round, "Greece", "Greece", 1);
   assert.ok(go(g, "Malta").ok);
-  assert.equal(go(g, "France").text,
-    "You left Afro-Eurasia from Turkey, so you can only return to it there, or from the other side of the world.");
-  assert.ok(g.hasBeen("Turkey"));
-  for (const name of ["Turkey", "Georgia", "Russia", "United States", "Canada", "Greenland"]) assert.ok(go(g, name).ok, name);
+  assert.equal(go(g, "Italy").text,
+    "You left Afro-Eurasia from Greece, so you can only return to it there, or from the other side of the world.");
+  assert.ok(g.hasBeen("Greece"));
+  for (const name of ["Greece", "Turkey", "Georgia", "Russia", "United States", "Canada", "Greenland"]) assert.ok(go(g, name).ok, name);
   assert.ok(!g.hasBeen("Russia")); // not this time round
   assert.equal(g.caution({ name: "Iceland", kind: "place" }), null); // Greenland is not on a bigger landmass
-  for (const name of ["Iceland", "Norway"]) assert.ok(go(g, name).ok, name);
+  for (const name of ["Iceland", "United Kingdom", "Norway"]) assert.ok(go(g, name).ok, name);
 });
 
 test("trips around the world can be won by following the hints", () => {
@@ -479,7 +495,7 @@ test("every city light tile can be reached from the ones above it", () => {
 
 test("water lines follow the coast and nothing else", () => {
   const { outlines, shores } = JSON.parse(readFileSync(new URL("../web/data/shapes.json", import.meta.url)));
-  const coastal = new Set(Object.values(world.waters).flatMap((w) => Object.keys(w.km)));
+  const coastal = new Set(Object.values(world.waters).flatMap((w) => Object.keys(w.at)));
   for (const [name, polygons] of Object.entries(outlines)) {
     const rings = polygons.flat();
     assert.equal(shores[name].length, rings.length, name);

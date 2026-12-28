@@ -21,8 +21,8 @@ async function fetchData(name) {
 }
 
 async function load() {
-  const [data, shapes] = await Promise.all(["world", "shapes"].map(fetchData));
-  world = data;
+  const [data, distances, shapes] = await Promise.all(["world", "distances", "shapes"].map(fetchData));
+  world = { ...data, distances };
   setUpRules();
   names = new NameIndex(world);
   globe = new Globe($("globe"), $("labels"), shapes, world);
@@ -452,7 +452,7 @@ function play(match, fixed) {
   if (match.kind === "water" && game.status === "playing") {
     notes.push(`Next, land within ${MAX_CROSSING_KM.toLocaleString("en")} km of ${the(game.at)}, somewhere you can’t reach from there by land.`);
   }
-  if (result.km) notes.push(`Crossed ${result.km.toLocaleString("en")} km of water.`);
+  if (result.km) notes.push(`The two coasts are ${result.km.toLocaleString("en")} km apart.`);
   say(notes.join(" "));
   clearEntry();
   refresh();

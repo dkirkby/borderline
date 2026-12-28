@@ -21,11 +21,12 @@ No install step is needed. To set up a particular first game, add `?from=Chad&to
   to the United Kingdom is allowed, but Italy to Tunisia is not, because a chain of borders joins them. (Spain
   borders Morocco, at Ceuta and Melilla.)
 - Once you leave a landmass by water, you can only come back to it at the country you left, so an island is no short cut
-  round a land route: from Turkey you can go to Malta, but not on to France. A landmass here is everything joined by land
+  round a land route: from Greece you can go to Malta, but not on to Italy. A landmass here is everything joined by land
   borders. Going back undoes the crossing, as if you had never left.
 - Before you go to an island that way, the game says what it closes off and asks you to confirm. Cancelling costs nothing.
-- A crossing is at most 1,300 km from coast to coast (shortest distance over that water, on a spherical earth). Change
-  `MAX_CROSSING_KM` in `web/js/rules.js` to adjust the limit.
+- A crossing is at most 700 km from coast to coast. That is measured where the two countries' coastlines are closest, on
+  a spherical earth, even if it is on a different body of water from the one you cross: Canada to Greenland is 19 km.
+  Change `MAX_CROSSING_KM` in `web/js/rules.js` to adjust the limit. Below 616 km, New Zealand can't be reached.
 - Waters are split exactly as Natural Earth splits them. Croatia is on the Adriatic Sea and not the Mediterranean, so
   Croatia to Malta is not a single crossing.
 - The game picks pairs whose shortest route is 3 to 12 steps (`pickRound` in `web/js/rules.js`). A pair set in the address can be any length.
@@ -61,11 +62,10 @@ gone round.
 - The bar at the top shows how far round you are, measured between the middles of countries. On the globe, meridians you
   have crossed turn red, and a heavier line marks the one you started from.
 - Any of the 199 countries the game starts from can come up, because all of them have a way round in both directions. The
-  shortest take 4 steps (Russia, the United States, Canada, Greenland) and the longest 28 (Lesotho). The United Kingdom
-  takes 7. Just over half take 12 or fewer.
-- Every way round uses the Bering Strait, between Russia and the United States, and the far north between Canada and
-  Europe or Russia. The other oceans are too wide for the 1,300 km limit. Antarctica is only within reach of South
-  America, so it is no way round.
+  shortest take 5 steps (Russia, the United States, Canada, Greenland) and the longest 28 (Lesotho). The United Kingdom
+  takes 7. Just under half take 12 or fewer.
+- Every way round uses the Bering Strait, between Russia and the United States, and goes from Canada to Greenland and on
+  to Iceland or Svalbard. The other oceans are too wide for the 700 km limit, and Antarctica is out of reach.
 
 ### Seafaring
 
@@ -166,6 +166,13 @@ Names sit where Natural Earth puts them. A country merged from several of its un
 `shores()` in the same file works out which edges of each outline are coast, for the water lines. Neighbours share their
 borders exactly, so an edge that only one country has is coast. It leaves out river mouths under 3 km wide and a few gaps
 between borders on land, such as Bir Tawil between Egypt and Sudan.
+
+### Distances between coasts
+
+`web/data/distances.json` holds the shortest distance between the coastlines of every two places, whichever waters lie
+between. The limit on crossings goes by it. To rebuild it, after changing places in `build_data.py` (about two minutes):
+
+    .venv/bin/python tools/build_distances.py
 
 ### Ports and sea lanes
 

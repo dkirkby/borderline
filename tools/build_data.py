@@ -1,9 +1,9 @@
 """Turn the Natural Earth 1:10m layers into the two files the game loads.
 
-  web/data/world.json   places, waters, land borders, coast-to-coast distances
+  web/data/world.json   places, waters, land borders
   web/data/shapes.json  simplified country outlines, coast points and which edges are coast, for drawing
 
-Run:  .venv/bin/python tools/build_data.py
+Run:  .venv/bin/python tools/build_data.py  and then tools/build_distances.py
 """
 import collections, json, math, pathlib
 import numpy as np
@@ -189,31 +189,6 @@ def thin(pts, cell):
     return pts[np.sort(idx)]
 
 
-def min_angle(a, b):
-    """Smallest great-circle angle between two sets of unit vectors."""
-    best = -1.0
-    for k in range(0, len(a), 2000):
-        best = max(best, float((a[k:k + 2000] @ b.T).max()))
-    return math.acos(min(1.0, best))
-
-
-def min_distance_km(A, B):
-    """Exact-to-sampling minimum distance, using a coarse pass to prune."""
-    d0 = min_angle(A["coarse"], B["coarse"])
-    lim = d0 + 0.012
-    near = lambda P, Q: P["fine"][((P["fine"] @ Q["coarse"].T).max(axis=1) if len(P["fine"]) < 4000 else
-        np.concatenate([(P["fine"][k:k + 4000] @ Q["coarse"].T).max(axis=1) for k in range(0, len(P["fine"]), 4000)]))
-        >= math.cos(min(lim, math.pi))]
-    a, b = near(A, B), near(B, A)
-    # chord length is accurate for tiny separations where arccos is not
-    best = 9.0
-    for k in range(0, len(a), 1000):
-        dot = a[k:k + 1000] @ b.T
-        i, j = np.unravel_index(dot.argmax(), dot.shape)
-        best = min(best, float(np.linalg.norm(a[k + i] - b[j])))
-    return 2 * math.asin(best / 2) * EARTH_KM
-
-
 def water_label(coast, water, all_land_tree):
     """A spot a little offshore, as far from any land as nearby water allows."""
     v = xyz(coast)
@@ -391,26 +366,17 @@ def main():
     touching = {w: contacts(w, wg) for w, wg in waters.items()}
     print("weak contacts:", weak)
 
-    dist, labels, coast_draw = {}, {}, {}
+    labels, coast_draw = {}, {}
     for w, places in touching.items():
-        P = {}
         for n, pts in places.items():
-            v = thin(pts, 0.5 / EARTH_KM)
-            P[n] = {"fine": xyz(v), "coarse": xyz(thin(pts, 0.004))}
             labels.setdefault(w, {})[n] = water_label(pts, waters[w], land_tree)
             coast_draw.setdefault(w, {})[n] = np.round(thin(pts, 12 / EARTH_KM) * 100).astype(int).ravel().tolist()
-        keys = list(P)
-        dist[w] = {a: {} for a in keys}
-        for i, a in enumerate(keys):
-            for b in keys[i + 1:]:
-                d = max(1, round(min_distance_km(P[a], P[b])))
-                dist[w][a][b] = dist[w][b][a] = d
     waters_out = {}
     for w in waters:
         if touching[w]:
             label, radius = water_middle(waters[w])
             waters_out[w] = {"within": within.get(w), "aliases": WATER_ALIASES.get(w, []), "label": label, "radius": radius,
-                             "at": labels[w], "km": dist[w]}
+                             "at": labels[w]}
     print("waters nobody touches:", [w for w in waters if not touching[w]])
 
     simple = shapely.coverage_simplify(np.array(shapes, dtype=object), SIMPLIFY_DEG)

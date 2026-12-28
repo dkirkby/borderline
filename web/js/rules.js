@@ -1,6 +1,7 @@
 // The rules of the game. No drawing or page code in here, so it can be tested on its own.
 
-export const MAX_CROSSING_KM = 1300;
+// Between the closest points of two coastlines, whichever waters lie there
+export const MAX_CROSSING_KM = 700;
 
 // A hint may name a country on a route up to this many steps longer than the best one.
 const HINT_DETOUR = 2;
@@ -31,12 +32,17 @@ export function isWithin({ waters, groups }, water, bigger) {
 }
 
 // With `waters` on, a crossing is two moves: into a named body of water, then onto land. With it
-// off, a crossing is one move straight to the far coast, over any single body of water.
+// off, a crossing is one move straight to the far coast, over any single body of water. Both coasts have to be on that
+// water, but how far apart they are is measured wherever they are closest, even if that is on some other water.
 // Either way, it can only end somewhere that no chain of land borders leads to from the coast it left,
 // and once off a landmass, the only way back onto it is at the country the player left it from.
 // With `around` on, for trips around the world, that last rule holds only until the player has been right round:
 // see `turnOver`.
+// `world` is web/data/world.json, with web/data/distances.json as its `distances`.
 export class Atlas {
+  #row = {}; // place -> its place in the table of distances
+  #table;
+
   constructor(world, { waters = false, around = false, maxKm = MAX_CROSSING_KM } = {}) {
     this.namesWaters = waters;
     this.around = around;
@@ -44,11 +50,11 @@ export class Atlas {
     this.waters = world.waters;
     this.groups = world.groups;
     this.maxKm = maxKm;
+    this.#table = world.distances.km;
+    world.distances.names.forEach((name, i) => { this.#row[name] = i; });
     this.watersOf = {};
     for (const name of Object.keys(this.places)) this.watersOf[name] = [];
-    for (const [w, { km }] of Object.entries(this.waters)) {
-      for (const name of Object.keys(km)) this.watersOf[name].push(w);
-    }
+    for (const w of Object.keys(this.waters)) for (const name of this.coasts(w)) this.watersOf[name].push(w);
     // Places joined by land borders, directly or through others, share a landmass number.
     this.landmass = {};
     let count = 0;
@@ -69,10 +75,10 @@ export class Atlas {
     for (const [name, info] of Object.entries(LANDMASSES)) this.landmassInfo[this.landmass[name]] = info;
     // landings[water][from] = places a crossing of that water can end
     this.landings = {};
-    for (const [w, { km }] of Object.entries(this.waters)) {
+    for (const w of Object.keys(this.waters)) {
       this.landings[w] = {};
-      for (const [from, row] of Object.entries(km)) {
-        this.landings[w][from] = Object.keys(row).filter((to) => row[to] <= maxKm && !this.byLand(from, to));
+      for (const from of this.coasts(w)) {
+        this.landings[w][from] = this.coasts(w).filter((to) => !this.byLand(from, to) && this.km(from, to) <= maxKm);
       }
     }
     // Waters that lead somewhere, which is all a route needs to consider.
@@ -94,10 +100,19 @@ export class Atlas {
     return this.landmass[from] === this.landmass[to];
   }
 
-  // Shortest distance from one coast to another over a single body of water, or undefined if they share none.
-  kmAcross(from, to) {
-    const all = this.watersOf[from].map((w) => this.waters[w].km[from][to]).filter((km) => km !== undefined);
-    return all.length ? Math.min(...all) : undefined;
+  // Every place with a coast on a body of water
+  coasts(water) {
+    return Object.keys(this.waters[water].at);
+  }
+
+  onCoast(name, water) {
+    return name in this.waters[water].at;
+  }
+
+  // Shortest distance between two different places' coastlines, or null if either has none.
+  km(from, to) {
+    const i = this.#row[from], j = this.#row[to];
+    return this.#table[Math.max(i, j)][Math.min(i, j)];
   }
 
   // How many times round the world a move over water adds: 1 going east over the 180th meridian, -1 going west,
@@ -239,7 +254,7 @@ export class Game {
   // -> { entry } or { choices: [name, ...] }
   resolve(entry) {
     if (entry.kind !== "group") return { entry };
-    const here = entry.members.filter((w) => this.at in this.atlas.waters[w].km);
+    const here = entry.members.filter((w) => this.atlas.onCoast(this.at, w));
     if (here.length > 1 && !this.sea) return { choices: here };
     return { entry: { name: here[0] ?? entry.members[0], kind: "water", said: here.length ? undefined : entry.name } };
   }
@@ -248,13 +263,12 @@ export class Game {
   // `free` marks slips that are not wrong geography and so do not count as misses.
   objection(entry) {
     const { name, kind } = entry;
-    const { places, waters, maxKm } = this.atlas;
     if (name === (this.sea ?? this.at)) return { text: `You’re already in ${the(name)}.`, free: true };
     if (this.sea && kind === "water") {
       return { text: `You’re at sea, so your next move has to be onto land.`, free: true };
     }
     if (kind === "water") {
-      if (this.at in waters[name].km) return null;
+      if (this.atlas.onCoast(this.at, name)) return null;
       const said = entry.said ?? name;
       if (this.atlas.watersOf[this.at].some((w) => isWithin(this.atlas, w, said))) {
         return { text: `On this map, ${the(this.at)} touches only smaller waters split off from ${the(said)}. Name one of those.`, free: true };
@@ -263,26 +277,26 @@ export class Game {
     }
     if (this.sea) {
       if (name === this.at) return null; // turning back to the coast just left
-      const km = waters[this.sea].km[this.at][name];
-      if (km === undefined) return { text: `${cap(the(name))} ${has(name)} no coast on ${the(this.sea)}.` };
+      if (!this.atlas.onCoast(name, this.sea)) return { text: `${cap(the(name))} ${has(name)} no coast on ${the(this.sea)}.` };
       if (this.atlas.byLand(this.at, name)) return { text: this.#overland(this.at, name) };
-      if (km > maxKm) {
-        return { text: `Too far: ${the(name)} is ${km.toLocaleString("en")} km from ${the(this.at)} across ${the(this.sea)}. ` +
-                       `The limit is ${maxKm.toLocaleString("en")} km.` };
-      }
-      return this.#noReturn(name);
+      return this.#tooFar(name) ?? this.#noReturn(name);
     }
     if (this.atlas.places[this.at].borders.includes(name)) return null;
     if (this.atlas.nextTo[this.at].includes(name)) return this.#noReturn(name);
     if (!this.atlas.namesWaters) {
       if (this.atlas.byLand(this.at, name)) return { text: this.#overland(this.at, name) };
-      const km = this.atlas.kmAcross(this.at, name);
-      return { text: km === undefined
-        ? `${cap(the(this.at))} and ${the(name)} share neither a land border nor a body of water.`
-        : `Too far: ${the(name)} is ${km.toLocaleString("en")} km from ${the(this.at)} across the water. ` +
-          `The limit is ${maxKm.toLocaleString("en")} km.` };
+      if (this.atlas.watersOf[this.at].some((w) => this.atlas.onCoast(name, w))) return this.#tooFar(name);
+      return { text: `${cap(the(this.at))} and ${the(name)} share neither a land border nor a body of water.` };
     }
     return { text: `${cap(the(name))} ${isPlural(name) ? "don’t" : "doesn’t"} share a land border with ${the(this.at)}.` };
+  }
+
+  // Why a coast is too far away to cross to, or null if it isn't.
+  #tooFar(name) {
+    const { maxKm } = this.atlas, km = this.atlas.km(this.at, name);
+    if (km <= maxKm) return null;
+    return { text: `Too far: ${the(name)} ${isPlural(name) ? "are" : "is"} ${km.toLocaleString("en")} km from ${the(this.at)}, coast to coast. ` +
+                   `The limit is ${maxKm.toLocaleString("en")} km.` };
   }
 
   // Why a landmass left behind can't be returned to at `name`, or null if it can or was never left.
@@ -353,13 +367,13 @@ export class Game {
       return { ok: false, text: no.text, counted: !no.free };
     }
     const result = { ok: true };
-    const { places } = this.atlas;
     if (entry.kind === "water") {
       this.sea = entry.name;
     } else {
-      if (!this.atlas.byLand(this.at, entry.name)) Object.assign(this, this.atlas.cross(this, entry.name));
-      if (this.sea && entry.name !== this.at) result.km = this.atlas.waters[this.sea].km[this.at][entry.name];
-      else if (!this.sea && !places[this.at].borders.includes(entry.name)) result.km = this.atlas.kmAcross(this.at, entry.name);
+      if (!this.atlas.byLand(this.at, entry.name)) {
+        result.km = this.atlas.km(this.at, entry.name);
+        Object.assign(this, this.atlas.cross(this, entry.name));
+      }
       this.at = entry.name;
       this.sea = null;
     }
