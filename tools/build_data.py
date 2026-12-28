@@ -80,6 +80,14 @@ def build_places():
     south = shapely.intersection(geo["Morocco"], shapely.box(-180, -90, 180, corner[0][1]))
     geo["Western Sahara"] = unary_union([geo["Western Sahara"], south])
     geo["Morocco"] = shapely.difference(geo["Morocco"], south)
+
+    # Kaliningrad Oblast: part of Russia, but cut off from the rest, so it is a place of its own here.
+    russia = polys(geo["Russia"])
+    apart = [p for p in russia if p.contains(Point(20.5, 54.7))]
+    assert len(apart) == 1 and apart[0].area < 3, "Kaliningrad is not a separate polygon"
+    geo["Russia"] = MultiPolygon([p for p in russia if p is not apart[0]])
+    geo["Kaliningrad Oblast"] = MultiPolygon(apart)
+
     geo = {n: MultiPolygon(polys(g)) for n, g in geo.items()}
     # A place made of several units takes after the one with its name, or else the biggest. If that is
     # not nearly all of it, the unit's own label would be off to one side.
@@ -87,6 +95,7 @@ def build_places():
     for n, us in units.items():
         _, area, _, p = max(us)
         info[n] = p if area > 0.9 * sum(u[1] for u in us) else {**p, **dict(zip(("LABEL_X", "LABEL_Y"), middle(geo[n])))}
+    info["Kaliningrad Oblast"] = {**info["Russia"], **dict(zip(("LABEL_X", "LABEL_Y"), middle(geo["Kaliningrad Oblast"])))}
     names, shapes = list(geo), list(geo.values())
     for i, j in shapely.STRtree(shapes).query(shapes, predicate="intersects").T:
         overlap = shapely.intersection(shapes[i], shapes[j]).area if i < j else 0

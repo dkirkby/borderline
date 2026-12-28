@@ -123,9 +123,9 @@ def place_cities(cities):
     for i, c in enumerate(cities):
         # A city on a border or a waterfront can fall just outside its own country's outline.
         close = {owner[j]: float(shapes[j].distance(pts[i])) for j in tree.query(pts[i], predicate="dwithin", distance=0.05)}
-        usual = votes[c["country"]].most_common(1)
-        usual = usual[0][0] if usual else None
-        c["place"] = c["name"] if c["name"] in close else usual if usual in close else min(close, key=close.get, default=None)
+        # Then it goes to whichever nearby place has most of that country's cities, or else the nearest.
+        usual = votes[c["country"]]
+        c["place"] = c["name"] if c["name"] in close else min(close, key=lambda n: (-usual[n], close[n]), default=None)
         if not c["place"]:
             lost.append((c["name"], c["country"], c["people"]))
     print("in no place:", lost)

@@ -65,11 +65,11 @@ ALIASES = {
     "South Georgia": ["South Georgia and the South Sandwich Islands"], "Syria": ["Syrian Arab Republic"],
     "Faroe Islands": ["Faroes"], "Cook Islands": ["Cooks"], "Saint Martin": ["St Martin"], "Greenland": ["Kalaallit Nunaat"],
     "Heard Island and McDonald Islands": ["Heard Island"], "Saint Pierre and Miquelon": ["Saint Pierre"],
-    "Sri Lanka": ["Ceylon"], "Laos": ["Lao PDR"], "Kyrgyzstan": ["Kirghizia"], "Belarus": ["Belorussia"],
+    "Kaliningrad Oblast": ["Kaliningrad"], "Sri Lanka": ["Ceylon"], "Laos": ["Lao PDR"], "Kyrgyzstan": ["Kirghizia"], "Belarus": ["Belorussia"],
 }
 
 # Playable, but never chosen as a start or a destination, and the reverse.
-NOT_TARGETS = {"Antarctica"}
+NOT_TARGETS = {"Antarctica", "Kaliningrad Oblast"}
 EXTRA_TARGETS = {
     "Palestine", "Kosovo", "Greenland", "United Kingdom", "Belgium", "Serbia", "Bosnia and Herzegovina", "Georgia",
     "Iraq", "Syria", "Somalia", "Tanzania", "Portugal", "Papua New Guinea", "Antigua and Barbuda", "France", "Norway",
@@ -80,4 +80,4 @@ EXTRA_TARGETS = {
 EXTRA_BORDERS = [("Botswana", "Zambia"), ("China", "Macau")]
 
 # Natural Earth's seven-colour scheme, adjusted where neighbours would match.
-COLORS = {"Hong Kong": 6, "Macau": 6, "Palestine": 1}
+COLORS = {"Hong Kong": 6, "Macau": 6, "Palestine": 1, "Kaliningrad Oblast": 5}

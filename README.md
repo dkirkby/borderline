@@ -159,7 +159,8 @@ It needs `ne_10m_admin_0_map_units.geojson` and `ne_10m_geography_marine_polys.g
 <https://github.com/nvkelso/natural-earth-vector> in `data/raw/`.
 
 Which places are separate, merged or left out is decided in `tools/places.py`. Natural Earth draws Crimea and Western
-Sahara by who controls them, so `build_places()` in `tools/build_data.py` redraws those two. Water names, aliases and
+Sahara by who controls them, so `build_places()` in `tools/build_data.py` redraws those two. It also cuts Kaliningrad
+Oblast off from the rest of Russia, so Poland and Lithuania don't border Russia. Water names, aliases and
 which waters count as part of a bigger one (for messages only) are in `tools/waters.py`.
 
 Names sit where Natural Earth puts them. A country merged from several of its units, such as Serbia, has no such point, so

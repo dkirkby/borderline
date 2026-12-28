@@ -33,7 +33,7 @@ test("borders are symmetric, and every place has a row of distances", () => {
 
 test("known neighbours", () => {
   const n = (c) => world.places[c].borders.length;
-  assert.deepEqual([n("China"), n("Russia"), n("Brazil"), n("Germany"), n("DR Congo"), n("France")], [16, 14, 10, 9, 9, 8]);
+  assert.deepEqual([n("China"), n("Russia"), n("Brazil"), n("Germany"), n("DR Congo"), n("France")], [16, 12, 10, 9, 9, 8]);
   assert.ok(world.places["French Guiana"].borders.includes("Brazil"));
   assert.ok(!world.places.France.borders.includes("Brazil"));
   assert.ok(world.places.Botswana.borders.includes("Zambia"));
@@ -284,6 +284,17 @@ test("disputed places", () => {
   for (const c of ["Kosovo", "Taiwan", "Palestine", "Western Sahara"]) assert.ok(world.places[c].target, c);
   for (const c of ["Northern Cyprus", "Somaliland", "Crimea", "Golan Heights"]) assert.ok(!(c in world.places), c);
   assert.ok(world.places.Somalia.borders.includes("Djibouti"));
+});
+
+test("Kaliningrad is a place of its own, but never a start or a target", () => {
+  const { borders, target } = world.places["Kaliningrad Oblast"];
+  assert.deepEqual([borders, target], [["Lithuania", "Poland"], false]);
+  assert.equal(names.lookup("Kaliningrad").match.name, "Kaliningrad Oblast");
+  const no = go(new Game(direct, "Poland", "Chad"), "Russia");
+  assert.deepEqual([no.ok, no.counted], [false, true]);
+  const g = new Game(direct, "Poland", "Latvia");
+  for (const name of ["Kaliningrad", "Lithuania", "Latvia"]) assert.ok(go(g, name).ok, name);
+  assert.equal(g.status, "won");
 });
 
 test("Western Sahara is the whole territory, up to its border near 27.67 N", () => {

@@ -830,24 +830,27 @@ export class Globe {
       taken.push([xy[0] - 13, xy[1] - 13, xy[0] + 13, xy[1] + 13], [xy[0] - w / 2 - 3, xy[1] + 12, xy[0] + w / 2 + 3, xy[1] + 12 + h]);
     }
     const marks = [...taken].sort((a, b) => a[1] - b[1]);
+    const alone = (place) => !this.world.places[place].borders.length;
     const items = [
-      ...[...this.places].map(([place, p]) => ({ ...p.label, place: p.filled && place, px: p.radius * DEG * pxPerRadian })),
+      ...[...this.places].map(([place, p]) => ({ ...p.label, place: p.filled && place, island: alone(place), px: p.radius * DEG * pxPerRadian })),
       ...[...this.waters.values()].map((w) => ({ ...w.label, px: Infinity })),
-      ...this.names.map((n) => ({ ...n.label, place: n.place, px: n.radius * DEG * pxPerRadian })),
+      ...this.names.map((n) => ({ ...n.label, place: n.place, island: n.place && alone(n.place), px: n.radius * DEG * pxPerRadian })),
     ].sort((a, b) => b.order - a.order); // newest first, so the active one always wins
-    for (const { el, text, at, px, place } of items) {
+    for (const { el, text, at, px, place, island } of items) {
       const xy = this.project(at);
       const style = el.dataset.style;
       const active = style === "active" || style === "hint";
-      const tiny = px < 9 && !el.classList.contains("water");
       el.hidden = !xy;
       if (!xy) continue;
-      el.classList.toggle("tiny", tiny);
       el.classList.toggle("night", isNight(at));
       // Measuring forces a layout, so do it only when the text or its style has changed.
       const key = `${style} ${text.textContent}`;
       if (text.measured?.key !== key) text.measured = { key, w: text.offsetWidth, h: text.offsetHeight };
       const { w, h } = text.measured;
+      // A speck gets a dot, with its name below. So does an island, until its name fits on it. Names never wait for that,
+      // or zooming in would take some away.
+      const tiny = !el.classList.contains("water") && (px < 9 || (island && px < w * 0.26));
+      el.classList.toggle("tiny", tiny);
       if (place && !tiny && this.citiesOn && this.cities) xy[1] += this.cities.makeRoom(place, xy, w, h, pxPerRadian, (v) => this.project(v));
       if (active) { // shown whatever is in the way, so step down past any ship or port
         for (const m of marks) if (Math.abs(xy[0] - (m[0] + m[2]) / 2) < (w + m[2] - m[0]) / 2 && xy[1] + h / 2 > m[1] && xy[1] - h / 2 < m[3]) xy[1] = m[3] + h / 2 + 1;
@@ -855,11 +858,11 @@ export class Globe {
       const top = tiny ? xy[1] + 8 : xy[1] - h / 2;
       const box = [xy[0] - w / 2 - 3, top, xy[0] + w / 2 + 3, top + h];
       const clash = taken.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1]);
-      const cramped = !tiny && px < w * 0.26;
       const minor = style === "study" && px < 2.5; // specks wait until you zoom in
-      const show = active || (!clash && (style === "target" || (!cramped && !minor)));
+      const show = active || (!clash && (style === "target" || !minor));
       el.classList.toggle("quiet", !show);
       if (show) taken.push(box);
+      if (show && tiny) taken.push([xy[0] - 6, xy[1] - 6, xy[0] + 6, xy[1] + 6]);
       el.style.transform = `translate(${xy[0].toFixed(1)}px, ${xy[1].toFixed(1)}px)`;
     }
     if (!this.citiesOn || !this.cities) return;
