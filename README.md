@@ -17,16 +17,18 @@ No install step is needed. To set up a particular first game, add `?from=Chad&to
 ### Overland
 
 - Name a country that shares a land border with yours, or one across a single body of water. Each is one step.
-- You can only cross water to a country that can't be reached by land from yours, through any number of borders. France
-  to the United Kingdom is allowed, but Italy to Tunisia is not, because a chain of borders joins them. (Spain
-  borders Morocco, at Ceuta and Melilla.)
+- If a chain of land borders joins the two countries, however long, you can only cross water between them where their
+  coasts are within 100 km. Djibouti to Yemen (19 km) and Italy to Tunisia (70 km) are allowed, but Sudan to Yemen
+  (481 km) and Greece to Egypt (364 km) are not. Countries that share a border are never crossed between by water.
 - Once you leave a landmass by water, you can only come back to it at the country you left, so an island is no short cut
   round a land route: from Greece you can go to Malta, but not on to Italy. A landmass here is everything joined by land
   borders. Going back undoes the crossing, as if you had never left.
 - Before you go to an island that way, the game says what it closes off and asks you to confirm. Cancelling costs nothing.
-- A crossing is at most 700 km from coast to coast. That is measured where the two countries' coastlines are closest, on
-  a spherical earth, even if it is on a different body of water from the one you cross: Canada to Greenland is 19 km.
-  Change `MAX_CROSSING_KM` in `web/js/rules.js` to adjust the limit. Below 616 km, New Zealand can't be reached.
+- Any other crossing is at most 700 km from coast to coast. Distances are measured where the two countries' coastlines
+  are closest, on a spherical earth, even if it is on a different body of water from the one you cross: Canada to
+  Greenland is 19 km.
+  To adjust the limits, change `SHORT_CROSSING_KM` and `MAX_CROSSING_KM` in `web/js/rules.js`. With the second below 616,
+  New Zealand can't be reached.
 - Waters are split exactly as Natural Earth splits them. Croatia is on the Adriatic Sea and not the Mediterranean, so
   Croatia to Malta is not a single crossing.
 - The game picks pairs whose shortest route is 3 to 12 steps (`pickRound` in `web/js/rules.js`). A pair set in the address can be any length.
@@ -43,7 +45,7 @@ This menu option makes you name each sea you cross. It is off at first. Changing
 restart.
 
 - From land, name a country that shares a land border, or a body of water on your coast. From water, the next move must
-  be land, within the same limit of the coast you left and not reachable from it by land. Entering water is one step and
+  be land, within the same limits of the coast you left. Entering water is one step and
   landing is another. The rule about coming back to a landmass applies here too.
 - You can always turn back to the coast you left. From some waters, that is the only way out.
 - If you name a bigger water than the one on your coast, the game says so without counting a miss. "Atlantic" and
@@ -62,8 +64,8 @@ gone round.
 - The bar at the top shows how far round you are, measured between the middles of countries. On the globe, meridians you
   have crossed turn red, and a heavier line marks the one you started from.
 - Any of the 199 countries the game starts from can come up, because all of them have a way round in both directions. The
-  shortest take 5 steps (Russia, the United States, Canada, Greenland) and the longest 28 (Lesotho). The United Kingdom
-  takes 7. Just under half take 12 or fewer.
+  shortest take 5 steps (Russia, the United States, Canada, Greenland) and the longest 25 (Lesotho). The United Kingdom
+  takes 7. About half take 12 or fewer.
 - Every way round uses the Bering Strait, between Russia and the United States, and goes from Canada to Greenland and on
   to Iceland or Svalbard. The other oceans are too wide for the 700 km limit, and Antarctica is out of reach.
 

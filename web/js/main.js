@@ -1,4 +1,4 @@
-import { Atlas, Game, pickRound, pickAround, the, cap, MAX_CROSSING_KM } from "./rules.js";
+import { Atlas, Game, pickRound, pickAround, the, cap, MAX_CROSSING_KM, SHORT_CROSSING_KM } from "./rules.js";
 import { Sea, Voyage, pickVoyage } from "./voyage.js";
 import { NameIndex, normalize } from "./names.js";
 import { Pad } from "./pad.js";
@@ -141,7 +141,7 @@ function opening() {
   const borders = atlas.places[start].borders.length > 0;
   const coast = atlas.namesWaters ? atlas.crossings[start].length : atlas.nextTo[start].length > atlas.places[start].borders.length;
   const sea = atlas.namesWaters ? `a body of water on ${borders ? "its" : "the"} coast`
-    : `${borders ? "one" : "a country"} within ${MAX_CROSSING_KM.toLocaleString("en")} km across the water${borders ? " that you can’t reach by land" : ""}`;
+    : `${borders ? "one" : "a country"} within ${MAX_CROSSING_KM.toLocaleString("en")} km across the water${borders ? ` (${SHORT_CROSSING_KM} km if you could also get there by land)` : ""}`;
   const heading = around ? `You’re heading ${heads(around)}. ` : "";
   if (!borders) return `${heading}Name ${sea}${atlas.namesWaters ? ` of ${the(start)}` : ` from ${the(start)}`}.`;
   return `${heading}Name a country that borders ${the(start)}${coast ? `, or ${sea}` : ""}.`;
@@ -450,7 +450,7 @@ function play(match, fixed) {
   const notes = [];
   if (fixed) notes.push(fixed.trim());
   if (match.kind === "water" && game.status === "playing") {
-    notes.push(`Next, land within ${MAX_CROSSING_KM.toLocaleString("en")} km of ${the(game.at)}, somewhere you can’t reach from there by land.`);
+    notes.push(`Next, land within ${MAX_CROSSING_KM.toLocaleString("en")} km of ${the(game.at)}${game.atlas.places[game.at].borders.length ? `, or ${SHORT_CROSSING_KM} km if you could also get there by land` : ""}.`);
   }
   if (result.km) notes.push(`The two coasts are ${result.km.toLocaleString("en")} km apart.`);
   say(notes.join(" "));

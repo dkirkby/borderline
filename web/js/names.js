@@ -52,6 +52,17 @@ const AMBIGUOUS = {
 // "X Sea" can be typed as "X", except where X alone suggests something else.
 const NOT_SHORT = new Set(["north", "philippine", "solomon", "timor", "irish", "greenland", "white", "black"]);
 
+// Where some names, as lists of words that share their first `n`, next end or part ways: [text, how many names] for each.
+// The text ends in a space if they part ways there.
+function forks(names, n) {
+  const text = names[0].slice(0, n).join(" ");
+  const longer = names.filter((words) => words.length > n);
+  const out = longer.length < names.length ? [[text, names.length - longer.length]] : [];
+  if (!longer.length) return out;
+  const together = longer.every((words) => words[n] === longer[0][n]);
+  return [...out, ...(together ? forks(longer, n + 1) : [[`${text} `, longer.length]])];
+}
+
 // `words` up to and including the one being typed, null if they don't begin like any of `starts`,
 // or "" if nothing is left to add. `next` means the last word typed is finished.
 function nextWord(words, starts, next) {
@@ -113,7 +124,8 @@ export class NameIndex {
   }
 
   // The next word of any name that begins like `text`, as the text to put in its place. It ends in
-  // a space if more words follow: "no" offers "North ", and "North K" offers "North Korea".
+  // a space if more words follow: "no" offers "North ", and "North K" offers "North Korea". Words that can only be
+  // followed in one way come with what follows: "sau" offers "Saudi Arabia", and "tri" offers "Trinidad and Tobago".
   // Words shared by several names come first. The rest wait until there are few enough to show.
   // They come from the whole world, never just from legal moves, so they give no answers away.
   complete(text, kinds = ["place", "water", "group"], limit = 5) {
@@ -122,17 +134,20 @@ export class NameIndex {
     const starts = [typed];
     if (typed.startsWith("st")) starts.push("saint" + typed.slice(2)); // "St Lucia"
     if (typed.startsWith("the") && typed.length > 3) starts.push(typed.slice(3));
-    const offers = new Map(); // text -> how many names it leads to
+    const ways = new Map(); // text up to the next word -> the names it leads to, as lists of words
     for (const { kind, spellings } of this.spelled) {
       if (!kinds.includes(kind)) continue;
       for (const words of spellings) { // the proper name first, and an alias only if that doesn't fit
         const offer = nextWord(words, starts, /\s$/.test(text));
         if (offer === null) continue;
-        if (offer) offers.set(offer, (offers.get(offer) ?? 0) + 1);
+        const way = offer.trim();
+        if (way) (ways.get(way) ?? ways.set(way, []).get(way)).push(words);
         break;
       }
     }
-    const all = [...offers].sort(([a, n], [b, m]) => m - n || a.localeCompare(b));
+    const offers = []; // [text, how many names it leads to]
+    for (const [way, names] of ways) offers.push(...forks(names, way.split(" ").length));
+    const all = offers.sort(([a, n], [b, m]) => m - n || a.localeCompare(b));
     return (all.length <= limit ? all : all.filter(([, n]) => n > 1).slice(0, limit)).map(([offer]) => offer);
   }
 
