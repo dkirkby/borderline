@@ -331,13 +331,13 @@ export class Globe {
   }
 
   // Tint the sea between the islands of a filled country that is mostly water: a faint version of its own color, or blue
-  // when it has satellite texture. Most countries have no such hull.
+  // when it has satellite texture. Most countries have no such hull, and none is drawn unless the player asks for them.
   #drawHull(name) {
     const rings = this.shapes.hulls[name];
     if (!rings) return;
     const place = this.places.get(name);
     let mesh = this.hulls.get(name);
-    if (!place?.filled && !this.studying) {
+    if (!this.hullsOn || (!place?.filled && !this.studying)) {
       if (mesh) this.#drop(mesh);
       this.hulls.delete(name);
       return;
@@ -355,6 +355,11 @@ export class Globe {
     const textured = this.layers.layers.texture.on, { color } = mesh.material.uniforms;
     color.value.set(textured ? HULL_WATER : INK[this.world.places[name].color]);
     if (!textured && (!place?.filled || place.style === "visited")) color.value.lerp(new THREE.Color("#f3f3f0"), 0.38); // as the islands are
+  }
+
+  setHulls(on) {
+    this.hullsOn = on;
+    this.#drawHulls();
   }
 
   #drawHulls() {

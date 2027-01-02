@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
-import { Atlas, Game, pickRound, pickAround, the } from "../web/js/rules.js";
+import { Atlas, Game, Jigsaw, pickRound, pickAround, pickJigsaw, the } from "../web/js/rules.js";
 import { NameIndex, normalize } from "../web/js/names.js";
 import { earthDate, sunAt } from "../web/js/sun.js";
 import { registerHooks } from "node:module";
@@ -156,7 +156,6 @@ test("Western Sahara is the whole territory, up to its border near 27.67 N", () 
   assert.ok(Math.min(...latitudes("Morocco")) > 27.6);
   assert.deepEqual(world.places["Western Sahara"].borders, ["Algeria", "Mauritania", "Morocco"]);
   assert.deepEqual(world.places.Morocco.borders, ["Algeria", "Spain", "Western Sahara"]);
-  assert.ok(direct.ferries["Western Sahara"].Spain < 150); // to the Canary Islands
 });
 
 test("waters are split as Natural Earth splits them", () => {
@@ -282,6 +281,13 @@ test("ferries reach everywhere people live", () => {
   }
 });
 
+test("no ferry joins countries with only one between them by land", () => {
+  for (const [a, b] of world.ferries) {
+    assert.deepEqual(world.places[a].borders.filter((c) => world.places[c].borders.includes(b)), [], `${a}-${b}`);
+  }
+  assert.ok(!("Italy" in direct.ferries.Spain) && !("Russia" in direct.ferries.Turkey));
+});
+
 test("ferries join countries that don't share a border, and start and end at them", () => {
   const { outlines } = read("shapes");
   const rad = Math.PI / 180;
@@ -321,8 +327,8 @@ test("by ferry, a move is over a border or on a ferry, and can always be undone"
 });
 
 test("with the target shown, next door to it is near enough", () => {
-  const g = new Game(direct, "Spain", "Italy", 0, true); // Spain has a ferry there itself, so the target it is
-  assert.deepEqual(g.best, ["Italy"]);
+  const g = new Game(direct, "Italy", "Tunisia", 0, true); // Italy has a ferry there itself, so the target it is
+  assert.deepEqual(g.best, ["Tunisia"]);
   const land = new Game(direct, "Portugal", "Germany", 0, true);
   assert.deepEqual(land.best, ["Spain", "France"]);
   for (const name of land.best) assert.ok(go(land, name).ok, name);
@@ -395,6 +401,38 @@ test("Overland, hints follow a shortest route", () => {
     const g = new Game(rules, start, target);
     while (g.status === "playing" && g.steps < 20) assert.ok(g.move(g.hint()).ok);
     assert.deepEqual([g.status, g.steps], ["won", g.best.length], `${start}->${target}`);
+  }
+});
+
+// ---- Jigsaw World
+
+test("a jigsaw grows from any country already in it, by land or ferry", () => {
+  const g = new Jigsaw(direct, "Spain");
+  const add = (text) => g.move(g.resolve(names.lookup(text).match).entry);
+  assert.deepEqual(add("France"), { ok: true });
+  assert.deepEqual(add("Portugal"), { ok: true }); // from Spain, though France came last
+  assert.deepEqual(add("Morocco"), { ok: true });
+  assert.deepEqual(add("UK"), { ok: true, from: "France", ferry: 33 }); // not the longer one from Spain
+  assert.deepEqual(add("Spain"), { ok: false, text: "Spain is already on your map.", counted: false });
+  assert.deepEqual(add("Japan"), { ok: false, text: "There is no land border or ferry to Japan from any country on your map.", counted: true });
+  assert.deepEqual([g.steps, g.misses, g.visited.size, g.at, g.status], [4, 1, 5, "United Kingdom", "playing"]);
+});
+
+test("a jigsaw is done when every country that can be reached is in, and hints get there", () => {
+  let seed = 4;
+  const random = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
+  for (let i = 0; i < 5; i++) {
+    const { start } = pickJigsaw(direct, { random });
+    assert.ok(world.places[start].target);
+    const g = new Jigsaw(direct, start);
+    assert.equal(g.total, 245); // all but the six without a ferry
+    while (g.status === "playing") {
+      assert.ok(g.visited.size < g.total);
+      assert.ok(g.move(g.hint()).ok);
+    }
+    assert.deepEqual([g.status, g.steps, g.visited.size, g.misses], ["won", 244, 245, 0]);
+    assert.equal(g.hint(), null);
+    assert.equal(g.move({ name: "Chad", kind: "place" }).ok, false);
   }
 });
 

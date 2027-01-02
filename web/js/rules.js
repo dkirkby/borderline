@@ -237,6 +237,87 @@ export class Game {
   }
 }
 
+// Fill in the whole world, one country at a time. Each has to border one that is already there, or have a ferry to one. The
+// few places that nothing leads to are left out.
+export class Jigsaw {
+  constructor(atlas, start) {
+    this.jigsaw = true;
+    this.atlas = atlas;
+    this.start = start;
+    this.at = start;       // the latest country
+    this.visited = new Set([start]);
+    this.trail = [{ name: start, kind: "place" }];
+    this.steps = 0;
+    this.misses = 0;
+    this.hints = 0;
+    this.status = "playing"; // playing | won
+    this.best = Object.keys(atlas.stepsTo([start])).filter((name) => name !== start); // every one of them has to be named
+  }
+
+  // How many countries there are to fill in, with the first
+  get total() {
+    return this.best.length + 1;
+  }
+
+  get here() {
+    return this.at;
+  }
+
+  hasBeen(name) {
+    return this.visited.has(name);
+  }
+
+  resolve(entry) {
+    return { entry };
+  }
+
+  // The countries already there that `name` can be reached from
+  #from(name) {
+    return this.atlas.nextTo[name].filter((next) => this.visited.has(next));
+  }
+
+  // The closest country to the latest one that could go in now, as { name, kind }
+  hint() {
+    if (this.status !== "playing") return null;
+    const { places } = this.atlas;
+    const [name] = this.best.filter((n) => !this.visited.has(n) && this.#from(n).length)
+      .map((n) => [n, apart(places[this.at].at, places[n].at)])
+      .reduce((a, b) => (b[1] < a[1] ? b : a));
+    this.hints++;
+    return { name, kind: "place" };
+  }
+
+  // -> { ok: true, and if it took a ferry, ferry: km, from: name } or { ok: false, text, counted }
+  move({ name }) {
+    if (this.status !== "playing") return { ok: false, text: "This round is over.", counted: false };
+    if (this.visited.has(name)) return { ok: false, text: `${cap(the(name))} ${isPlural(name) ? "are" : "is"} already on your map.`, counted: false };
+    const from = this.#from(name);
+    if (!from.length) {
+      this.misses++;
+      return { ok: false, text: `There is no land border or ferry to ${the(name)} from any country on your map.`, counted: true };
+    }
+    const result = { ok: true };
+    if (!from.some((n) => this.atlas.places[n].borders.includes(name))) {
+      const ferries = this.atlas.ferries[name];
+      result.from = from.reduce((a, b) => (ferries[b] < ferries[a] ? b : a));
+      result.ferry = ferries[result.from];
+    }
+    this.at = name;
+    this.visited.add(name);
+    this.trail.push({ name, kind: "place" });
+    this.steps++;
+    if (this.visited.size === this.total) this.status = "won";
+    return result;
+  }
+}
+
+// The angle between two points given as [lon, lat], in radians
+function apart([lon0, lat0], [lon1, lat1]) {
+  const r = Math.PI / 180;
+  const h = Math.sin((lat1 - lat0) * r / 2) ** 2 + Math.cos(lat0 * r) * Math.cos(lat1 * r) * Math.sin((lon1 - lon0) * r / 2) ** 2;
+  return 2 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
 // Initial compass bearing from one [lon, lat] to another, in radians.
 function bearing([lon0, lat0], [lon1, lat1]) {
   const r = Math.PI / 180;
@@ -266,6 +347,12 @@ export function pickAround(atlas, { random = Math.random } = {}) {
     const around = random() < 0.5 ? 1 : -1;
     if (atlas.route({ name: start }, [start], around)) return { start, target: start, around };
   }
+}
+
+// Pick a country to start a jigsaw from.
+export function pickJigsaw(atlas, { random = Math.random } = {}) {
+  const pool = Object.keys(atlas.places).filter((n) => atlas.places[n].target);
+  return { start: pool[Math.floor(random() * pool.length)] };
 }
 
 // ---- small words

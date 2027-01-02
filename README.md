@@ -2,15 +2,16 @@
 
 **Play it at <https://dkirkby.github.io/borderline/>**
 
-Get from one country to another by naming neighbours and hopping across seas. **New game** offers three journeys:
-**Overland**, **Seafaring** and **Around the world**.
+Get from one country to another by naming neighbours and hopping across seas. **New game** offers four journeys:
+**Overland**, **Seafaring**, **Around the world** and **Jigsaw World**.
 
 ## Run it locally
 
     npm start        # then open http://localhost:8137
 
 No install step is needed. To set up a particular first game, add `?from=Chad&to=Mongolia` to the address for Overland,
-`?from=Houston&to=Vancouver` for Seafaring, or `?from=Chad&go=east` (or `west`) for Around the world.
+`?from=Houston&to=Vancouver` for Seafaring, `?from=Chad&go=east` (or `west`) for Around the world,
+or `?from=Chad` for Jigsaw World.
 
 ## Rules
 
@@ -18,11 +19,11 @@ No install step is needed. To set up a particular first game, add `?from=Chad&to
 
 - Name a country that shares a land border with yours, or one you can reach from it by ferry. Each is one step, and every move
   works both ways.
-- There are 207 ferries. With **All borders** on, the map shows them all as dashed magenta lines. Otherwise it shows
+- There are 185 ferries. With **All borders** on, the map shows them all as dashed magenta lines. Otherwise it shows
   only the ones you have taken. Those are darker.
 - The ferries are made up for the game. Every inhabited place without a land border has one to its nearest neighbour, except
   that Saint Helena's go to Namibia and Brazil. Countries with land borders have them only where the trip makes sense, and
-  never to a country they border. A few long ones cross the oceans, such as Cape Verde to Brazil.
+  never to a country they border or one that is only two steps away by land, such as Spain to Italy. A few long ones cross the oceans, such as Cape Verde to Brazil.
 - Six places where (almost) nobody lives, such as Bouvet Island, have no ferry. They are never a start or a destination.
 - To add or remove ferries, see [Ferries](#ferries).
 - With **Target** on, you can see where you are heading, so the game ends next door: in any country that borders the target or has
@@ -69,6 +70,18 @@ way home.
   way of Kiribati, or of Chile and the Pitcairn Islands. The Atlantic can be crossed by Greenland and Iceland, Cape Verde
   or Saint Helena.
 
+### Jigsaw World
+
+Fill in every country on the map, starting from one picked at random.
+
+- Each turn, name a country that shares a land border with any country already on your map, or has a ferry to one. It doesn't have
+  to be next to the latest one.
+- You win when all 245 are there. That is everywhere the game names, territories such as Puerto Rico included, except the
+  six places with no ferry. The bar at the top shows how many you have.
+- Naming a country you already have costs nothing. One that nothing on your map leads to is a miss.
+- **Hint** picks the country closest to your latest one.
+- The "Bodies of water" option makes no difference here, and there is no target to show.
+
 ### Seafaring
 
 Ports take the place of countries here: sail from one major port to another, naming only bodies of water.
@@ -96,6 +109,8 @@ These menu options are remembered on each device. Water lines, All borders and T
   They show where a country meets the sea, but not which sea, and take the place of a line along the coast. Stretches of land border get none, and the rings stand still
   on devices set to reduce motion. The idea comes from Olivia Vane's [notebooks on
   waterlines](https://observablehq.com/@oliviafvane/-/collection/watermarks).
+- **Island groups** tints the sea between the islands of 34 scattered groups, such as the Marshall Islands and Vanuatu, when they
+  are filled in: with a faint version of their own colour or, with **Terrain** on, in blue.
 - **Terrain** shows NASA's Blue Marble imagery (July 2004) in place of the flat country colours, with mountains and
   valleys shaded from NOAA's ETOPO 2022 elevation model, using the globe's own light.
 - **Urban** covers built-up areas, taken from NASA's Black Marble night lights (2016). By day they look like
@@ -113,9 +128,6 @@ Terrain and urban work alone or together, and only on countries that are filled 
 
 Filled countries have lines along their borders and, with water lines off, along their coasts. An island that belongs to
 one country gets none once it is filled in.
-
-The sea between the islands of 34 scattered groups, such as the Marshall Islands and Vanuatu, is tinted when they are filled in:
-with a faint version of their own colour or, with **Terrain** on, in blue.
 
 **Pause** in the menu stops the timer, and with it the Earth clock and any hint being spelled out, until you press **Resume**.
 
@@ -173,7 +185,7 @@ Names sit where Natural Earth puts them. A country merged from several of its un
 borders exactly, so an edge that only one country has is coast. It leaves out river mouths under 3 km wide and a few gaps
 between borders on land, such as Bir Tawil between Egypt and Sudan.
 
-`hulls()` finds the island groups whose sea is tinted, and the convex hull of each. They have no land border, at most 30,000 km² of
+`hulls()` finds the island groups for the **Island groups** option, and the convex hull of each. They have no land border, at most 30,000 km² of
 land (`HULL_LAND_KM2`) that covers no more than a fifth of the hull (`HULL_LAND_SHARE`), and no one else's land inside.
 
 ### Ferries
@@ -184,7 +196,7 @@ land (`HULL_LAND_KM2`) that covers no more than a fifth of the hull (`HULL_LAND_
 
 That writes `web/data/ferries.json`. Each ferry runs between the closest points of the two coasts, or between ports given in
 `PORTS`, and goes round any land in its way. The script stops with a message if someone is left without a ferry to their
-nearest neighbour, if a ferry joins two countries that share a border, or if one can't avoid land. Run it after changing places in
+nearest neighbour, if a ferry joins two countries that share a border or a neighbour, or if one can't avoid land. Run it after changing places in
 `build_data.py`, too.
 
 ### Ports and sea lanes

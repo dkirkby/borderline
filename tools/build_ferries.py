@@ -134,6 +134,7 @@ def check(geo, borders, coasts, ferries):
     for a, b in ferries:
         assert a in coasts and b in coasts, (a, b)
         assert b not in borders[a], f"{a} and {b} share a border"
+        assert not set(borders[a]) & set(borders[b]), f"{a} and {b} are only two steps apart by land"
         assert a not in UNINHABITED and b not in UNINHABITED, (a, b)
     ports = [n for n in coasts if n not in UNINHABITED]
     for a in ports:
