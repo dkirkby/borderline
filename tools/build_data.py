@@ -3,7 +3,7 @@
   web/data/world.json   places, waters, land borders
   web/data/shapes.json  simplified country outlines, coast points and which edges are coast, for drawing
 
-Run:  .venv/bin/python tools/build_data.py  and then tools/build_distances.py
+Run:  .venv/bin/python tools/build_data.py  and then tools/build_ferries.py
 """
 import collections, json, math, pathlib
 import numpy as np

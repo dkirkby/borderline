@@ -16,21 +16,15 @@ No install step is needed. To set up a particular first game, add `?from=Chad&to
 
 ### Overland
 
-- Name a country that shares a land border with yours, or one across a single body of water. Each is one step.
-- If a chain of land borders joins the two countries, however long, you can only cross water between them where their
-  coasts are within 100 km. Djibouti to Yemen (19 km) and Italy to Tunisia (70 km) are allowed, but Sudan to Yemen
-  (481 km) and Greece to Egypt (364 km) are not. Countries that share a border are never crossed between by water.
-- Once you leave a landmass by water, you can only come back to it at the country you left, so an island is no short cut
-  round a land route: from Greece you can go to Malta, but not on to Italy. A landmass here is everything joined by land
-  borders. Going back undoes the crossing, as if you had never left.
-- Before you go to an island that way, the game says what it closes off and asks you to confirm. Cancelling costs nothing.
-- Any other crossing is at most 700 km from coast to coast. Distances are measured where the two countries' coastlines
-  are closest, on a spherical earth, even if it is on a different body of water from the one you cross: Canada to
-  Greenland is 19 km.
-  To adjust the limits, change `SHORT_CROSSING_KM` and `MAX_CROSSING_KM` in `web/js/rules.js`. With the second below 616,
-  New Zealand can't be reached.
-- Waters are split exactly as Natural Earth splits them. Croatia is on the Adriatic Sea and not the Mediterranean, so
-  Croatia to Malta is not a single crossing.
+- Name a country that shares a land border with yours, or one you can reach from it by ferry. Each is one step, and every move
+  works both ways.
+- There are 207 ferries. With **All borders** on, the map shows them all as dashed magenta lines. Otherwise it shows
+  only the ones you have taken. Those are darker.
+- The ferries are made up for the game. Every inhabited place without a land border has one to its nearest neighbour, except
+  that Saint Helena's go to Namibia and Brazil. Countries with land borders have them only where the trip makes sense, and
+  never to a country they border. A few long ones cross the oceans, such as Cape Verde to Brazil.
+- Six places where (almost) nobody lives, such as Bouvet Island, have no ferry. They are never a start or a destination.
+- To add or remove ferries, see [Ferries](#ferries).
 - The game picks pairs whose shortest route is 3 to 12 steps (`pickRound` in `web/js/rules.js`). A pair set in the address can be any length.
 - Going back somewhere you have already visited is a move like any other, and costs a step.
 - **Hint** outlines a good next move and spells out its name, one letter every 5 seconds (`HINT_LETTER_MS` in
@@ -41,33 +35,35 @@ No install step is needed. To set up a particular first game, add `?from=Chad&to
 
 ### With "Bodies of water" on
 
-This menu option makes you name each sea you cross. It is off at first. Changing it mid-game applies from the next game or
+This menu option swaps the ferries for bodies of water, which you have to name. It is off at first. Changing it mid-game applies from the next game or
 restart.
 
-- From land, name a country that shares a land border, or a body of water on your coast. From water, the next move must
-  be land, within the same limits of the coast you left. Entering water is one step and
-  landing is another. The rule about coming back to a landmass applies here too.
-- You can always turn back to the coast you left. From some waters, that is the only way out.
+- From land, name a country that shares a land border, or a body of water on your coast.
+- From water, name any country with a coast on it, or another body of water that adjoins it. There is no distance limit, and
+  each name is one step.
+- Waters are split exactly as Natural Earth splits them. Croatia is on the Adriatic Sea and not the Mediterranean, and the
+  way from one to the other is through the Ionian Sea.
 - If you name a bigger water than the one on your coast, the game says so without counting a miss. "Atlantic" and
   "Pacific" pick the north or south half on your coast.
-- A hint picks a country if one lies on a route within 2 steps of the shortest, otherwise a body of water.
+- When you come to a water from another one, the whole of its coast is tinted instead of just the part by your country.
+- The Suez and Panama canals are only for Seafaring.
 - **Study the map** also names every body of water and draws the lines between them.
 
 ### Around the world
 
-Leave a country and come back to it having gone right round the globe, east or west as told. The rules are those of
-Overland, with "Bodies of water" on or off, except that a landmass can also be entered from the other side once you have
-gone round.
+Leave a country and come back to it having gone right round the globe, east or west as told. You move over borders and by ferry,
+just as in Overland. The "Bodies of water" option makes no difference here.
 
 - You finish when you are home with every meridian crossed in the right direction. Going back the other way undoes the
   meridians it crosses, so the trip counts only if you have gone 360° round in all.
 - The bar at the top shows how far round you are, measured between the middles of countries. On the globe, meridians you
   have crossed turn red, and a heavier line marks the one you started from.
 - Any of the 199 countries the game starts from can come up, because all of them have a way round in both directions. The
-  shortest take 5 steps (Russia, the United States, Canada, Greenland) and the longest 25 (Lesotho). The United Kingdom
-  takes 7. About half take 12 or fewer.
-- Every way round uses the Bering Strait, between Russia and the United States, and goes from Canada to Greenland and on
-  to Iceland or Svalbard. The other oceans are too wide for the 700 km limit, and Antarctica is out of reach.
+  shortest take 8 steps, such as from Canada, Denmark or the United Kingdom, and the longest 24 (Dominica). Half take 14 or
+  fewer.
+- The quickest way over the Pacific is nearly always the Bering Strait, between Russia and the United States. You can also go by
+  way of Kiribati, or of Chile and the Pitcairn Islands. The Atlantic can be crossed by Greenland and Iceland, Cape Verde
+  or Saint Helena.
 
 ### Seafaring
 
@@ -170,16 +166,21 @@ Names sit where Natural Earth puts them. A country merged from several of its un
 borders exactly, so an edge that only one country has is coast. It leaves out river mouths under 3 km wide and a few gaps
 between borders on land, such as Bir Tawil between Egypt and Sudan.
 
-### Distances between coasts
+### Ferries
 
-`web/data/distances.json` holds the shortest distance between the coastlines of every two places, whichever waters lie
-between. The limit on crossings goes by it. To rebuild it, after changing places in `build_data.py` (about two minutes):
+`tools/ferries.py` lists which ferries there are. To change them, edit it and then run (about two minutes):
 
-    .venv/bin/python tools/build_distances.py
+    .venv/bin/python tools/build_ferries.py
+
+That writes `web/data/ferries.json`. Each ferry runs between the closest points of the two coasts, or between ports given in
+`PORTS`, and goes round any land in its way. The script stops with a message if someone is left without a ferry to their
+nearest neighbour, if a ferry joins two countries that share a border, or if one can't avoid land. Run it after changing places in
+`build_data.py`, too.
 
 ### Ports and sea lanes
 
-`web/data/sea.json` is loaded when Seafaring is first chosen. To rebuild it, after `build_data.py` (about six minutes):
+`web/data/sea.json` is loaded when Seafaring is first chosen. `web/data/adjoining.json` lists which waters adjoin, for
+Overland. To rebuild both, after `build_data.py` (about six minutes):
 
     .venv/bin/python tools/build_sea.py
 

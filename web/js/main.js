@@ -1,4 +1,4 @@
-import { Atlas, Game, pickRound, pickAround, the, cap, MAX_CROSSING_KM, SHORT_CROSSING_KM } from "./rules.js";
+import { Atlas, Game, pickRound, pickAround, the, cap } from "./rules.js";
 import { Sea, Voyage, pickVoyage } from "./voyage.js";
 import { NameIndex, normalize } from "./names.js";
 import { Pad } from "./pad.js";
@@ -11,7 +11,6 @@ const screen = (name) => { document.body.dataset.screen = name; };
 const HINT_LETTER_MS = 5000; // time between letters of a hint
 let sea, seaNames; // for Seafaring: ports, canals and sea lanes, loaded when first needed
 let world, atlas, names, globe, game, hint, clock, pad;
-let pending; // a move waiting for the player to confirm it, as { match, fixed }
 let round; // the latest game, for Restart: { type: "overland" | "seafaring" | "around", start, target, around }
 
 async function fetchData(name) {
@@ -21,8 +20,8 @@ async function fetchData(name) {
 }
 
 async function load() {
-  const [data, distances, shapes] = await Promise.all(["world", "distances", "shapes"].map(fetchData));
-  world = { ...data, distances };
+  const [data, ferries, adjoining, shapes] = await Promise.all(["world", "ferries", "adjoining", "shapes"].map(fetchData));
+  world = { ...data, ferries, adjoining };
   setUpRules();
   names = new NameIndex(world);
   globe = new Globe($("globe"), $("labels"), shapes, world);
@@ -55,7 +54,6 @@ function measurePanels() {
 function showTitle() {
   clearHint();
   stopClock();
-  $("confirm").hidden = true;
   game = clock = null;
   screen("title");
   globe.clear();
@@ -103,6 +101,15 @@ function pickNext(type) {
   return { type, ...((!round && fromAddress(type)) || pick()) };
 }
 
+// The same game again. If the rules have changed since, there may be no way to its destination any more.
+function restart() {
+  if (newGame(round).best) return begin(round);
+  const { start, target } = round;
+  begin(pickNext(round.type));
+  say(`There is no way from ${the(start)} to ${the(target)} without naming bodies of water, so this is a new game. ${opening()}`);
+  measurePanels();
+}
+
 function newGame({ type, start, target, around }) {
   if (type === "seafaring") return new Voyage(sea, start, target);
   return new Game(type === "around" ? atlas.world : atlas.overland, start, target, around);
@@ -113,7 +120,8 @@ function begin(next) {
   round = next;
   const { start } = round;
   game = newGame(round);
-  $("name-waters").disabled = !!game.seafaring;
+  $("name-waters").disabled = round.type !== "overland";
+  globe.setFerries(!game.seafaring && !game.atlas.namesWaters);
   globe.setCanals(game.seafaring ? Object.fromEntries(Object.keys(sea.canals).map((name) => [name, sea.canalPath(name)])) : null);
   screen("game");
   toggleMenu(false);
@@ -124,7 +132,7 @@ function begin(next) {
     globe.showPlace(sea.ports[start].place, "visited");
     globe.showPort(start, sea.ports[start].at);
   } else globe.showPlace(game.start, "active");
-  $("result").hidden = $("study-bar").hidden = $("pause-bar").hidden = $("confirm").hidden = true;
+  $("result").hidden = $("study-bar").hidden = $("pause-bar").hidden = true;
   $("move-form").hidden = false;
   clearEntry();
   say(opening());
@@ -138,13 +146,11 @@ function begin(next) {
 function opening() {
   const { atlas, start, around } = game;
   if (game.seafaring) return `Name the body of water at ${start}.`;
-  const borders = atlas.places[start].borders.length > 0;
-  const coast = atlas.namesWaters ? atlas.crossings[start].length : atlas.nextTo[start].length > atlas.places[start].borders.length;
-  const sea = atlas.namesWaters ? `a body of water on ${borders ? "its" : "the"} coast`
-    : `${borders ? "one" : "a country"} within ${MAX_CROSSING_KM.toLocaleString("en")} km across the water${borders ? ` (${SHORT_CROSSING_KM} km if you could also get there by land)` : ""}`;
-  const heading = around ? `You’re heading ${heads(around)}. ` : "";
-  if (!borders) return `${heading}Name ${sea}${atlas.namesWaters ? ` of ${the(start)}` : ` from ${the(start)}`}.`;
-  return `${heading}Name a country that borders ${the(start)}${coast ? `, or ${sea}` : ""}.`;
+  const ways = [];
+  if (atlas.places[start].borders.length) ways.push(`a country that borders ${the(start)}`);
+  if (Object.keys(atlas.ferries[start]).length) ways.push(ways.length ? "one you can reach by ferry" : `a country you can reach by ferry from ${the(start)}`);
+  if (atlas.namesWaters && atlas.watersOf[start].length) ways.push(`a body of water on ${ways.length ? "its coast" : `the coast of ${the(start)}`}`);
+  return `${around ? `You’re heading ${heads(around)}. ` : ""}Name ${ways.join(", or ")}.`;
 }
 
 function startClock() {
@@ -169,7 +175,6 @@ const sun = () => (clock ? { at: sunAt(earthDate(elapsed())), moving: !clock.end
 function pause() {
   if (!clock || clock.end || clock.paused) return;
   toggleMenu(false);
-  if (!$("confirm").hidden) cancel();
   clock.paused = performance.now();
   showTime();
   clearInterval(hint?.timer);
@@ -221,9 +226,9 @@ function fromAddress(type) {
   if (!start) return null;
   if (type === "around") {
     const around = { east: 1, west: -1 }[q.get("go")];
-    return around && atlas.world.route({ at: start }, start, { goal: around }) ? { start, target: start, around } : null;
+    return around && atlas.world.route({ name: start }, start, around) ? { start, target: start, around } : null;
   }
-  return target && start !== target && atlas.overland.route({ at: start }, target) ? { start, target } : null;
+  return target && start !== target && atlas.overland.route({ name: start }, target) ? { start, target } : null;
 }
 
 const heads = (around) => (around > 0 ? "east" : "west");
@@ -245,9 +250,8 @@ function refresh() {
   $("hints").textContent = game.hints;
   listRoute($("trail"), game.trail);
   $("trail").scrollTop = $("trail").scrollHeight;
-  $("prompt").textContent = game.seafaring ? `From ${game.sea ? the(game.sea) : game.start}, sail into:` : game.sea
-    ? `From ${the(game.sea)}, land in:`
-    : `From ${the(game.at)}, go to:`;
+  $("prompt").textContent = game.seafaring ? `From ${game.sea ? the(game.sea) : game.start}, sail into:`
+    : `From ${the(game.here)}, go to:`;
   $("where").placeholder = pad.on ? $("prompt").textContent : "";
 }
 
@@ -265,11 +269,13 @@ function say(text, miss = false) {
   $("message").classList.toggle("miss", miss);
 }
 
-// What to frame for a country, or for the part of a sea off the player's coast.
+// What to frame for a country, or for the part of a sea off the player's coast. If they came to it from another sea, and
+// were last on land somewhere else, that is the middle of it.
 function frameOf(name, kind) {
   const place = world.places[kind === "place" ? name : game.at];
   if (kind === "place") return place;
   const at = world.waters[name].at[game.at];
+  if (!at) return { at: world.waters[name].label, radius: Math.min(20, Math.max(2.5, 0.8 * world.waters[name].radius)) };
   const away = toVector(...at).angleTo(toVector(...place.at)) / DEG;
   return { at, radius: Math.min(14, Math.max(2.5, away)) };
 }
@@ -313,7 +319,7 @@ function giveHint() {
   if (hint || game?.status !== "playing") return;
   const move = game.hint();
   focusEntry();
-  if (!move) return say("No hint for this one, sorry.");
+  if (!move) return say(`There is no way to ${the(game.target)} from here. To try again, choose Restart in the menu.`);
   hint = { ...move, shown: 0 };
   $("hint").disabled = true;
   refresh();
@@ -388,7 +394,7 @@ function submit(event) {
   const found = game.seafaring ? seaNames.lookupOnly(typed, false) : waters ? names.lookup(typed) : names.lookupOnly(typed, true);
   if (found.other) {
     return retry(game.seafaring ? `${cap(the(found.other))} is a country. When seafaring, name only bodies of water.`
-      : `${cap(the(found.other))} is a body of water. In this game, name the country on the other side.`);
+      : `${cap(the(found.other))} is a body of water. In this game, name the country at the other end of the ferry.`);
   }
   const { entry: match, choices } = found.match ? game.resolve(found.match) : found;
   if (choices) return retry(`Did you mean ${listNames(choices)}?`);
@@ -397,35 +403,7 @@ function submit(event) {
   const fixed = found.corrected ? `“${typed}” corrected to ${match.said ?? match.name}. ` : "";
   if (fixed) $("where").value = match.said ?? match.name;
 
-  const caution = game.caution?.(match);
-  if (caution) return ask({ match, fixed }, caution);
   play(match, fixed);
-}
-
-// Have the player confirm a move that closes off the landmass they are on, before it counts for anything.
-function ask(move, caution) {
-  pending = move;
-  say(move.fixed.trim());
-  offer([]);
-  $("caution").textContent = caution;
-  $("confirm-go").textContent = `Go to ${the(move.match.name)}`;
-  $("move-form").hidden = true;
-  $("confirm").hidden = false;
-  measurePanels();
-  $("confirm-go").focus({ preventScroll: true });
-}
-
-function closeConfirm() {
-  $("confirm").hidden = true;
-  $("move-form").hidden = false;
-}
-
-function cancel() {
-  closeConfirm();
-  clearEntry();
-  say("");
-  measurePanels();
-  focusEntry();
 }
 
 // Make a move. `fixed` says how the spelling was corrected, if it was.
@@ -440,6 +418,7 @@ function play(match, fixed) {
   clearHint();
   if (game.seafaring) return sailed(from.sea, fixed);
   if (match.kind === "water") {
+    if (from.sea) globe.settle(from.sea);
     globe.showPlace(game.at, "visited");
     globe.showWater(match.name, game.at, "active");
   } else {
@@ -450,9 +429,12 @@ function play(match, fixed) {
   const notes = [];
   if (fixed) notes.push(fixed.trim());
   if (match.kind === "water" && game.status === "playing") {
-    notes.push(`Next, land within ${MAX_CROSSING_KM.toLocaleString("en")} km of ${the(game.at)}${game.atlas.places[game.at].borders.length ? `, or ${SHORT_CROSSING_KM} km if you could also get there by land` : ""}.`);
+    notes.push("Next, name any country on its coast, or a body of water it opens onto.");
   }
-  if (result.km) notes.push(`The two coasts are ${result.km.toLocaleString("en")} km apart.`);
+  if (result.ferry) {
+    globe.useFerry(from.at, game.at);
+    notes.push(`The ferry went ${result.ferry.toLocaleString("en")} km.`);
+  }
   say(notes.join(" "));
   clearEntry();
   refresh();
@@ -505,7 +487,7 @@ function suggest() {
   if (clock?.paused) return offer([]);
   if (game?.seafaring) offer(seaNames.complete($("where").value, ["water", "group"]));
   else {
-    const landOnly = game?.sea || !game?.atlas.namesWaters;
+    const landOnly = !game?.atlas.namesWaters;
     offer(game ? names.complete($("where").value, landOnly ? ["place"] : undefined) : []);
   }
   if (hint) measurePanels(); // with no message to replace, the offers make the panel taller
@@ -579,7 +561,8 @@ function setStudy(on) {
 
 function drawStudy(on) {
   const sailing = round.type === "seafaring";
-  const waters = $("name-waters").checked || sailing;
+  const waters = ($("name-waters").checked && round.type !== "around") || sailing;
+  globe.setFerries(!waters);
   globe.study(on, waters, sailing ? sea.canals : {});
   $("study-note").textContent = `Every country${waters ? " and body of water" : ""} on the map. Zoom in to see more names.`;
 }
@@ -594,7 +577,7 @@ function explore() {
   screen("explore");
   globe.clear();
   drawStudy(true);
-  $("move-form").hidden = $("result").hidden = $("confirm").hidden = true;
+  $("move-form").hidden = $("result").hidden = true;
   $("study-bar").hidden = false;
   say("");
   offer([]);
@@ -685,14 +668,15 @@ function setUpLayers() {
   option("show-waterlines", "waterlines", (on) => globe.setWaterlines(on), true);
 }
 
-// Whether bodies of water have to be named, except when seafaring, where they always are. A game keeps the rules it
+// Whether Overland is by way of bodies of water, which have to be named, or by ferry. Seafaring always names them, and
+// Around the world never does. A game keeps the rules it
 // started with, and `atlas` has those for the next one.
 function setUpRules() {
   const box = $("name-waters");
   box.checked = remembered("waters");
   const apply = () => {
     const waters = box.checked;
-    atlas = { overland: new Atlas(world, { waters }), world: new Atlas(world, { waters, around: true }) };
+    atlas = { overland: new Atlas(world, { waters }), world: new Atlas(world, { around: true }) };
   };
   apply();
   box.onchange = () => {
@@ -716,7 +700,7 @@ $("play").onclick = $("next").onclick = $("explore-done").onclick = choose;
 for (const b of document.querySelectorAll(".journeys button")) b.onclick = () => chosen(b.dataset.type);
 $("chooser-cancel").onclick = () => $("chooser").close();
 $("chooser").onclick = (e) => { if (e.target === $("chooser")) $("chooser").close(); }; // on the backdrop
-$("again").onclick = $("restart").onclick = () => begin(round);
+$("again").onclick = $("restart").onclick = restart;
 $("pause").onclick = () => (clock.paused ? resume() : pause());
 $("resume").onclick = resume;
 $("explore").onclick = explore;
@@ -724,8 +708,6 @@ $("study").onclick = () => setStudy(true);
 $("study-done").onclick = () => setStudy(false);
 $("quit").onclick = () => { toggleMenu(false); showTitle(); $("play").focus(); };
 $("move-form").onsubmit = submit;
-$("confirm-go").onclick = () => { closeConfirm(); play(pending.match, pending.fixed); focusEntry(); };
-$("confirm-cancel").onclick = cancel;
 $("where").oninput = suggest;
 $("where").onkeydown = suggestionKeys;
 $("hint").onclick = giveHint;
@@ -737,7 +719,7 @@ $("menu-button").onclick = () => toggleMenu($("menu").hidden);
 document.addEventListener("pointerdown", (e) => { if (!e.target.closest(".menu")) toggleMenu(false); });
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if (!$("menu").hidden) { toggleMenu(false); $("menu-button").focus(); } else if (!$("confirm").hidden) cancel();
+  if (!$("menu").hidden) { toggleMenu(false); $("menu-button").focus(); }
 });
 
 load().catch((err) => {

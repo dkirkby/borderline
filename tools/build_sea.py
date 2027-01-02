@@ -4,6 +4,8 @@ Each body of water gets a small network of lanes between its gates (points along
 its ports and its middle. Lanes are great circles that keep off the land and stay in that water, bending round
 capes. The game strings them together for whatever waters the player names, so a route never needs working out here.
 
+Also writes web/data/adjoining.json, the waters next to each body of water, for Overland. Canals are left out.
+
 Run after tools/build_data.py:  .venv/bin/python tools/build_sea.py
 """
 import collections, json, math
@@ -309,8 +311,19 @@ def main():
     data = {"ports": ports, "canals": canals, "nodes": np.array(nodes).ravel().tolist(), "gates": gate_ids, "waters": out, "shapes": shapes_of(waters)}
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     (OUT / "sea.json").write_text(text)
+    save_adjoining(gate_ids, canals)
     print(len(nodes), "nodes", sum(len(l) // 2 for w in out.values() for l in w["lanes"]), "lanes", len(gate_ids), "gates;",
           {k: len(json.dumps(v)) for k, v in data.items()}, "size", len(text))
+
+
+def save_adjoining(gates, canals):
+    adjoining = collections.defaultdict(list)
+    for a, b, _ in gates:
+        if a not in canals and b not in canals:
+            adjoining[a].append(b)
+            adjoining[b].append(a)
+    data = {w: sorted(adjoining[w]) for w in sorted(adjoining)}
+    (OUT / "adjoining.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
 
 
 if __name__ == "__main__":

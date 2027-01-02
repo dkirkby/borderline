@@ -119,6 +119,35 @@ export function pathGeometry(points) {
   return edges(v.slice(0, -1).flat(), v.slice(1).flat(), new Array(v.length - 1).fill(0));
 }
 
+// Ferry routes, each a list of points, as dashes to draw and a dot at each end. Each edge has how far along its route it
+// runs, in radians, or -1 for a dot. `userData.starts` has where each route's edges begin, and the end of the last.
+export function ferryGeometry(routes) {
+  const from = [], to = [], along = [], starts = [0];
+  for (const points of routes) {
+    const v = points.map((p) => toVector(...p));
+    let far = 0;
+    for (let i = 1; i < v.length; i++) {
+      const next = far + v[i - 1].angleTo(v[i]);
+      from.push(...v[i - 1].toArray());
+      to.push(...v[i].toArray());
+      along.push(far, next);
+      far = next;
+    }
+    for (const end of [v[0], v.at(-1)]) {
+      from.push(...end.toArray());
+      to.push(...end.toArray());
+      along.push(-1, -1);
+    }
+    starts.push(along.length / 2);
+  }
+  const g = edges(from, to, new Array(along.length / 2).fill(0));
+  g.deleteAttribute("coast");
+  g.setAttribute("along", new THREE.InstancedBufferAttribute(new Float32Array(along), 2));
+  g.setAttribute("used", new THREE.InstancedBufferAttribute(new Float32Array(along.length / 2), 1));
+  g.userData.starts = starts;
+  return g;
+}
+
 function edges(from, to, coast) {
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute([0, -0.5, 0, 1, -0.5, 0, 1, 0.5, 0, 0, 0.5, 0], 3));

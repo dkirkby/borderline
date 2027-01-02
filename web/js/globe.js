@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { Layers } from "./layers.js";
 import { Waterlines } from "./waterlines.js";
 import { CityLabels } from "./cities.js";
-import { fillGeometry, atlasGeometry, outlineGeometry, pathGeometry, waterGeometry, toVector, DEG } from "./geometry.js";
+import { fillGeometry, atlasGeometry, outlineGeometry, pathGeometry, ferryGeometry, waterGeometry, toVector, DEG } from "./geometry.js";
 
 THREE.ColorManagement.enabled = false; // colours below are plain sRGB
 
@@ -162,6 +162,44 @@ const LINE = {
     void main() { hideFarSide(normalize(vN)); gl_FragColor = vec4(color, opacity); }`,
 };
 
+// Ferries, as from ferryGeometry: all of them or only those used, which are stronger. They are magenta, as on sea
+// charts, to tell them from the water lines.
+const FERRY = {
+  vertexShader: /* glsl */ `
+    attribute vec3 from; attribute vec3 to; attribute vec2 along; attribute float used;
+    uniform vec2 pixels; uniform float all;
+    varying vec3 vN; varying float vAlong; varying vec2 vDot; varying float vUsed;
+    void main() {
+      if (used + all < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } // off the screen
+      vec4 a = modelMatrix * vec4(from, 1.0), b = modelMatrix * vec4(to, 1.0);
+      vec4 ca = projectionMatrix * viewMatrix * a, cb = projectionMatrix * viewMatrix * b;
+      bool first = position.x < 0.5;
+      vec4 c = first ? ca : cb;
+      vDot = vec2(0.0);
+      if (along.x < 0.0) {
+        vDot = vec2(position.x * 2.0 - 1.0, position.y * 2.0);
+        c.xy += vDot * mix(2.4, 3.6, used) / pixels * c.w;
+      } else {
+        vec2 dir = cb.xy / cb.w * pixels - ca.xy / ca.w * pixels; float len = length(dir);
+        dir = len > 1e-5 ? dir / len : vec2(1.0, 0.0);
+        c.xy += vec2(-dir.y, dir.x) * position.y * mix(1.5, 2.6, used) / pixels * c.w;
+      }
+      vN = first ? a.xyz : b.xyz;
+      vAlong = first ? along.x : along.y;
+      vUsed = used;
+      gl_Position = c;
+    }`,
+  fragmentShader: SHADING + /* glsl */ `
+    varying vec3 vN; varying float vAlong; varying vec2 vDot; varying float vUsed;
+    uniform vec3 color; uniform vec3 strong; uniform float dash; // length of a dash and the gap after it, in radians
+    void main() {
+      hideFarSide(normalize(vN));
+      if (dot(vDot, vDot) > 1.0 || (vAlong >= 0.0 && fract(vAlong / dash) > 0.6)) discard;
+      gl_FragColor = vec4(mix(color, strong, vUsed), 1.0);
+    }`,
+};
+const DASH_PX = 9; // at least this long, with the gap after it, and up to twice that as the player zooms in
+
 const ANCHOR = `<svg viewBox="0 0 24 24"><path d="M12 7.5v13M7.5 11h9M4.5 14c.4 4 3.5 6.5 7.5 6.5s7.1-2.5 7.5-6.5"/><circle cx="12" cy="5" r="2.5"/></svg>`;
 const SHIP = `<svg viewBox="0 0 32 24"><path d="M2 14h28l-4 7H6z"/><path d="M6 14V8h5v6M13 14v-4h5v4M18 14v-4h5v4"/></svg>`;
 const SEA_STRENGTH = { active: 0.62, visited: 0.34, hint: 0.3 };
@@ -241,6 +279,8 @@ export class Globe {
     this.ports.clear();
     this.showCourse(null);
     this.showCrossed(null);
+    this.ferries?.geometry.attributes.used.array.fill(0);
+    if (this.ferries) this.ferries.geometry.attributes.used.needsUpdate = true;
     this.waiting = [];
     this.fades.clear();
     this.invalidate();
@@ -323,11 +363,35 @@ export class Globe {
     this.invalidate();
   }
 
-  // All borders, with no names, and the coasts of countries that are not filled. They are in a light warm gray, to
+  // All borders, and ferries if there are any in this game, with no names, and the coasts of countries that are not filled. They are in a light warm gray, to
   // tell them from the blue of the water lines.
   setBorders(on) {
     this.bordersOn = on;
     this.#drawBorders();
+  }
+
+  // Show ferries, or none where they can't be taken: all of them along with all borders, or else those used so far.
+  setFerries(on) {
+    this.ferriesOn = on;
+    if (on && !this.ferries) {
+      const geometry = ferryGeometry(this.world.ferries.map(([, , , flat]) => flat.flatMap((_, i) => (i % 2 ? [] : [[flat[i], flat[i + 1]]]))));
+      this.ferries = new THREE.Mesh(geometry, this.#material(FERRY, {
+        color: { value: new THREE.Color("#b65f9f") }, strong: { value: new THREE.Color("#8a1f6c") }, all: { value: 0 }, dash: { value: 1 }, pixels: this.shared.pixels,
+      }));
+      this.ferries.renderOrder = 3.4; // over the edges of visited places
+      this.ferries.frustumCulled = false;
+      this.earth.add(this.ferries);
+    }
+    this.#drawBorders();
+  }
+
+  // Mark the ferry between two countries as used.
+  useFerry(a, b) {
+    const i = this.world.ferries.findIndex((f) => (f[0] === a && f[1] === b) || (f[0] === b && f[1] === a));
+    const { attributes, userData } = this.ferries.geometry;
+    attributes.used.array.fill(1, userData.starts[i], userData.starts[i + 1]);
+    attributes.used.needsUpdate = true;
+    this.invalidate();
   }
 
   // Fill in and name every country, or go back to showing only visited ones. With `waters`,
@@ -412,6 +476,10 @@ export class Globe {
       line.material.uniforms.width.value = textured ? 1.9 : this.studying ? 0.8 : 1;
       line.renderOrder = this.studying ? 2.8 : 1.5; // over the texture while studying, else under visited places
       core.renderOrder = 2.9;
+    }
+    if (this.ferries) {
+      this.ferries.visible = !!this.ferriesOn;
+      this.ferries.material.uniforms.all.value = show ? 1 : 0;
     }
     this.invalidate();
   }
@@ -567,13 +635,16 @@ export class Globe {
   }
 
   // Tint `water` along the coast of `place`. Colour fades with distance from that coast
-  // and ignores all other land, so it gives nothing away about unvisited countries.
+  // and ignores all other land, so it gives nothing away about unvisited countries. If `place` has no coast on it, because
+  // the player came from another water, tint it along every coast, since they could land on any.
   showWater(water, place, style) {
     const old = this.waters.get(water);
-    const from = [...(old?.from ?? []), place].filter((p, i, all) => all.indexOf(p) === i);
+    const { at, label: middle, radius } = this.world.waters[water];
+    const whole = !(place in at) || old?.whole;
+    const from = whole ? Object.keys(at) : [...(old?.from ?? []), place].filter((p, i, all) => all.indexOf(p) === i);
     const coasts = from.map((p) => ({
       points: this.shapes.coasts[water][p],
-      reach: Math.min(4, Math.max(1.3, this.world.places[p].radius * 0.5)) * DEG,
+      reach: Math.min(4, Math.max(1.3, (whole ? radius : this.world.places[p].radius) * 0.5)) * DEG,
     }));
     const mesh = new THREE.Mesh(waterGeometry(coasts), this.#material(WATER, {
       color: { value: new THREE.Color("#5b9fc4") }, opacity: { value: old ? 1 : 0 },
@@ -582,11 +653,11 @@ export class Globe {
     mesh.frustumCulled = false;
     this.earth.add(mesh);
     if (old) this.#drop(old.mesh); else this.#fadeIn(mesh);
-    const label = old?.label ?? this.#label(water, "water", this.world.waters[water].at[place]);
+    const label = old?.label ?? this.#label(water, "water", at[place] ?? middle);
     label.el.dataset.style = style;
     label.text.textContent = water;
     label.order = ++this.labelOrder;
-    this.waters.set(water, { mesh, label, from });
+    this.waters.set(water, { mesh, label, from, whole });
     this.invalidate();
   }
 
@@ -771,6 +842,10 @@ export class Globe {
     this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
     this.shared.camera.value = d;
     this.shared.pixels.value.set(this.size[0] / 2, this.size[1] / 2);
+    if (this.ferries) { // in steps, so that dashes stay where they are for most of a zoom
+      const perPixel = this.height * this.half[1] / (this.size[1] / 2);
+      this.ferries.material.uniforms.dash.value = 2 ** Math.ceil(Math.log2(DASH_PX * perPixel));
+    }
     const u = this.base.material.uniforms;
     u.halfSize.value.set(...this.half);
     u.offset.value.set(this.slide, this.lift);

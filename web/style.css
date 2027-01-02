@@ -171,7 +171,7 @@ button:disabled { opacity: .65; cursor: default; }
 #message { justify-self: center; padding: 7px 15px; border-radius: 8px; background: var(--panel); text-align: center; text-wrap: balance; }
 #message:empty { display: none; }
 #message.miss { color: #fff; background: var(--miss); }
-#move-form, #result, #confirm { padding: 14px 16px 16px; border-radius: 12px; background: var(--panel); box-shadow: 0 8px 28px #22343d2e; }
+#move-form, #result { padding: 14px 16px 16px; border-radius: 12px; background: var(--panel); box-shadow: 0 8px 28px #22343d2e; }
 .ask { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .ask button { padding: 4px 14px; }
 #hint-text { margin-top: 10px; }
