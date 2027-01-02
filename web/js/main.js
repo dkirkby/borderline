@@ -97,7 +97,7 @@ async function loadSea() {
 
 // A game of the given type: the one in the address, if this is the first, or else any
 function pickNext(type) {
-  const pick = { overland: () => pickRound(atlas.overland), seafaring: () => pickVoyage(sea), around: () => pickAround(atlas.world) }[type];
+  const pick = { overland: () => pickRound(atlas.overland, { nextDoor: $("show-target").checked }), seafaring: () => pickVoyage(sea), around: () => pickAround(atlas.world) }[type];
   return { type, ...((!round && fromAddress(type)) || pick()) };
 }
 
@@ -112,7 +112,7 @@ function restart() {
 
 function newGame({ type, start, target, around }) {
   if (type === "seafaring") return new Voyage(sea, start, target);
-  return new Game(type === "around" ? atlas.world : atlas.overland, start, target, around);
+  return new Game(type === "around" ? atlas.world : atlas.overland, start, target, around, $("show-target").checked);
 }
 
 function begin(next) {
@@ -226,16 +226,16 @@ function fromAddress(type) {
   if (!start) return null;
   if (type === "around") {
     const around = { east: 1, west: -1 }[q.get("go")];
-    return around && atlas.world.route({ name: start }, start, around) ? { start, target: start, around } : null;
+    return around && atlas.world.route({ name: start }, [start], around) ? { start, target: start, around } : null;
   }
-  return target && start !== target && atlas.overland.route({ name: start }, target) ? { start, target } : null;
+  return target && start !== target && atlas.overland.route({ name: start }, [target]) ? { start, target } : null;
 }
 
 const heads = (around) => (around > 0 ? "east" : "west");
 
 function refresh() {
   const { around } = game;
-  $("aim").textContent = around ? `Go ${heads(around)} around the world, back to` : "Get to";
+  $("aim").textContent = around ? `Go ${heads(around)} around the world, back to` : game.goals?.length > 1 ? "Get next door to" : "Get to";
   $("progress").hidden = !around;
   if (around) {
     const degrees = Math.round(game.degrees);
@@ -595,7 +595,10 @@ function finish() {
   const tally = `${count(game.steps, "step")} in ${$("time").textContent}` +
     (extras.length ? `, with ${extras.join(" and ")}` : "");
   const perfect = game.steps === best;
-  $("result-title").textContent = game.around ? "You made it around the world" : `You made it to ${the(game.target)}`;
+  const nextDoor = !game.seafaring && game.at !== game.target;
+  const ferry = nextDoor && game.atlas.ferries[game.at][game.target];
+  $("result-title").textContent = game.around ? "You made it around the world"
+    : nextDoor ? `You made it to ${the(game.at)}, ${ferry ? "a ferry ride from" : "next door to"} ${the(game.target)}` : `You made it to ${the(game.target)}`;
   const sailed = game.seafaring ? ` You sailed about ${(Math.round(game.course.km / 100) * 100 || 100).toLocaleString("en")} km.` : "";
   const days = game.around ? ` On the Earth clock that took ${daysTaken()}. Phileas Fogg took 80 days.` : "";
   $("result-text").textContent = `${tally}.${sailed}${days} ${perfect ? "That’s the fewest steps possible." : `It can be done in ${best}:`}`;
@@ -661,6 +664,17 @@ function setUpLayers() {
   option("show-borders", "borders", (on) => globe.setBorders(on), true);
   option("show-target", "target", (on) => {
     drawTarget();
+    if (game?.status === "playing" && !game.seafaring) {
+      game.setNextDoor(on);
+      if (game.status !== "playing") { // already there
+        resume();
+        clearHint();
+        toggleMenu(false);
+        finish();
+        measurePanels();
+      }
+      refresh();
+    }
     if (!on || game?.status !== "playing") return;
     if (game.seafaring) globe.flyToBoth(frameOfShip(), { at: sea.ports[game.target].at, radius: 5 });
     else globe.flyToBoth(world.places[game.at], world.places[game.target]);

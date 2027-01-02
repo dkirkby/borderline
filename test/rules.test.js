@@ -274,7 +274,7 @@ test("naming a water that doesn't adjoin this one", () => {
 test("ferries reach everywhere people live", () => {
   const empty = ["Bouvet Island", "British Indian Ocean Territory", "French Southern and Antarctic Lands", "Heard Island and McDonald Islands",
     "Jan Mayen", "South Georgia"];
-  const togo = direct.stepsTo("France");
+  const togo = direct.stepsTo(["France"]);
   assert.deepEqual(Object.keys(world.places).filter((n) => !(n in togo)).sort(), empty);
   for (const [name, { borders, target }] of Object.entries(world.places)) {
     if (!borders.length && !empty.includes(name)) assert.ok(Object.keys(direct.ferries[name]).length, name);
@@ -320,6 +320,73 @@ test("by ferry, a move is over a border or on a ferry, and can always be undone"
   assert.deepEqual(atlas.ferries.France, {}); // none when naming waters
 });
 
+test("with the target shown, next door to it is near enough", () => {
+  const g = new Game(direct, "Spain", "Italy", 0, true); // Spain has a ferry there itself, so the target it is
+  assert.deepEqual(g.best, ["Italy"]);
+  const land = new Game(direct, "Portugal", "Germany", 0, true);
+  assert.deepEqual(land.best, ["Spain", "France"]);
+  for (const name of land.best) assert.ok(go(land, name).ok, name);
+  assert.deepEqual([land.status, land.at, land.steps], ["won", "France", 2]);
+  const ferry = new Game(direct, "Mexico", "Jamaica", 0, true);
+  assert.ok(go(ferry, "Cuba").ok);
+  assert.equal(ferry.status, "won");
+  // Not when the target is hidden
+  const hidden = new Game(direct, "Mexico", "Jamaica");
+  go(hidden, "Cuba");
+  assert.equal(hidden.status, "playing");
+  assert.equal(hidden.best.length, 2);
+  // Showing it part of the way through counts where the player is.
+  hidden.setNextDoor(true);
+  assert.deepEqual([hidden.status, hidden.best.length], ["won", 1]);
+  // Naming waters there are no ferries, so an island has to be reached itself, and water is not a country next door.
+  const isle = new Game(atlas, "Spain", "Iceland", 0, true);
+  go(isle, "Atlantic");
+  assert.equal(isle.status, "playing");
+  go(isle, "Iceland");
+  assert.equal(isle.status, "won");
+  // Trips around the world still end at home.
+  assert.deepEqual(new Game(round, "Portugal", "Portugal", 1, true).goals, ["Portugal"]);
+});
+
+test("with the target shown, rounds are as long as ever and hints lead next door", () => {
+  let seed = 9;
+  const random = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
+  for (const rules of [atlas, direct]) for (let i = 0; i < 60; i++) {
+    const { start, target } = pickRound(rules, { random, nextDoor: true });
+    const g = new Game(rules, start, target, 0, true);
+    assert.ok(g.best.length >= 3 && g.best.length <= 12);
+    while (g.status === "playing" && g.steps < 20) assert.ok(g.move(g.hint()).ok);
+    assert.deepEqual([g.status, g.steps], ["won", g.best.length], `${start}->${target}`);
+    assert.ok(g.at === target || rules.nextTo[target].includes(g.at));
+  }
+});
+
+test("scattered island groups have a hull that holds all their islands", () => {
+  const { hulls, outlines } = read("shapes");
+  for (const name of ["Marshall Islands", "Vanuatu", "Kiribati", "Fiji", "Bahamas", "Maldives"]) assert.ok(hulls[name], name);
+  for (const name of ["Japan", "New Zealand", "Iceland", "Chile", "French Southern and Antarctic Lands"]) assert.ok(!hulls[name], name);
+  const points = (ring) => {
+    let x = 0, y = 0;
+    return ring.flatMap((_, i) => (i % 2 ? [] : [[(x += ring[i]) / 1e4, (y += ring[i + 1]) / 1e4]]));
+  };
+  for (const [name, polygons] of Object.entries(hulls)) {
+    assert.equal(world.places[name].borders.length, 0, name);
+    const parts = polygons.map(([ring]) => points(ring));
+    for (const [ring] of outlines[name]) for (const [px, py] of points(ring)) {
+      const near = parts.some((pts) => {
+        let inside = false;
+        return pts.some(([x1, y1], i) => {
+          const [x0, y0] = pts.at(i - 1);
+          if (y0 > py !== y1 > py && px < x0 + (py - y0) * (x1 - x0) / (y1 - y0)) inside = !inside;
+          const t = Math.min(1, Math.max(0, ((px - x0) * (x1 - x0) + (py - y0) * (y1 - y0)) / ((x1 - x0) ** 2 + (y1 - y0) ** 2 || 1)));
+          return Math.hypot(px - x0 - t * (x1 - x0), py - y0 - t * (y1 - y0)) < 0.02; // on the edge, give or take simplifying
+        }) || inside;
+      });
+      assert.ok(near, `${name} at ${px}, ${py}`);
+    }
+  }
+});
+
 test("Overland, hints follow a shortest route", () => {
   let seed = 3;
   const random = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
@@ -338,8 +405,8 @@ test("there is a way around the world from every country, both ways, and not onl
   assert.equal(starts.length, 199);
   const without = new Atlas({ ...world, ferries: world.ferries.filter(([a, b]) => !(a === "United States" && b === "Russia")) }, { around: true });
   for (const start of starts) for (const goal of [1, -1]) {
-    assert.ok(round.route({ name: start }, start, goal), `${start} ${goal}`);
-    assert.ok(without.route({ name: start }, start, goal), `${start} ${goal} without the Bering Strait`);
+    assert.ok(round.route({ name: start }, [start], goal), `${start} ${goal}`);
+    assert.ok(without.route({ name: start }, [start], goal), `${start} ${goal} without the Bering Strait`);
   }
 });
 
@@ -380,7 +447,7 @@ test("coming home without going round, or the wrong way round, is not enough", (
   for (const name of ["Germany", "France"]) go(back, name);
   assert.deepEqual([back.status, back.degrees], ["playing", 0]);
   const west = new Game(round, "United Kingdom", "United Kingdom", -1);
-  for (const name of round.route({ name: "United Kingdom" }, "United Kingdom", 1)) assert.ok(go(west, name).ok, name);
+  for (const name of round.route({ name: "United Kingdom" }, ["United Kingdom"], 1)) assert.ok(go(west, name).ok, name);
   assert.deepEqual([west.status, Math.round(west.degrees)], ["playing", -360]);
 });
 

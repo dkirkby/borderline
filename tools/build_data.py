@@ -1,7 +1,8 @@
 """Turn the Natural Earth 1:10m layers into the two files the game loads.
 
   web/data/world.json   places, waters, land borders
-  web/data/shapes.json  simplified country outlines, coast points and which edges are coast, for drawing
+  web/data/shapes.json  simplified country outlines, coast points, which edges are coast, and the
+                        hulls of scattered island groups, for drawing
 
 Run:  .venv/bin/python tools/build_data.py  and then tools/build_ferries.py
 """
@@ -21,6 +22,8 @@ COAST_TOL_DEG = 0.03     # how close a coast must be to a water polygon to count
 MIN_MOUTH_KM = 3.0       # an inlet narrower than this gets no waterlines, if the place has another coast
 MIN_COAST_KM = 2.0       # ignore incidental contact shorter than this
 BORDER_TOL_DEG = 1e-6
+HULL_LAND_KM2 = 30000    # island groups with no more land than this ...
+HULL_LAND_SHARE = 0.2    # ... which is at most this much of their convex hull, have the hull tinted
 
 
 def load(name):
@@ -285,6 +288,45 @@ def frame(g):
     return lonlat(c), round(math.degrees(math.acos(min(1, (v @ c).min()))), 3)
 
 
+def hulls(geo, adj):
+    """The convex hull of each group of islands that is mostly water -> {place: [polygon, ...]}, cut at the antimeridian.
+
+    Those are places with no land border, little land and a hull that is nearly all sea, without anyone else's land in it.
+    """
+    out = {}
+    for n, g in geo.items():
+        ps = polys(g)
+        v = [xyz(np.asarray(p.exterior.coords)) for p in ps]
+        c = np.concatenate(v).mean(axis=0)
+        c /= np.linalg.norm(c)
+        if adj[n] or len(ps) < 2 or (np.concatenate(v) @ c).min() < 0.5:
+            continue
+        east = np.cross([0, 0, 1], c)
+        east /= np.linalg.norm(east)
+        north = np.cross(c, east)
+        # Great circles are straight seen from the centre of the earth, and areas are true in the other projection.
+        straight = lambda v: np.c_[v @ east, v @ north] / (v @ c)[:, None]
+        area = lambda v: shapely.Polygon(np.c_[v @ east, v @ north] * np.sqrt(2 / (1 + v @ c))[:, None] * EARTH_KM).area
+        hull = shapely.MultiPoint(straight(np.concatenate(v))).convex_hull
+        edge = np.asarray(hull.segmentize(0.01).exterior.coords)
+        edge = c + edge[:, :1] * east + edge[:, 1:] * north
+        edge /= np.linalg.norm(edge, axis=1)[:, None]
+        land = sum(map(area, v))
+        if land > HULL_LAND_KM2 or land > HULL_LAND_SHARE * area(edge):
+            continue
+        ll = np.degrees(np.c_[np.arctan2(edge[:, 1], edge[:, 0]), np.arcsin(edge[:, 2])])
+        whole = shapely.Polygon(np.c_[np.degrees(np.unwrap(np.radians(ll[:, 0]))), ll[:, 1]])
+        world = shapely.box(-180, -90, 180, 90)
+        parts = [q for d in (-360, 0, 360) for q in polys(shapely.intersection(shapely.affinity.translate(whole, d), world)) if q.area > 1e-9]
+        inside = {m for m, other in geo.items() if m != n for q in parts if shapely.intersection(q, other).area > 1e-4 * whole.area}
+        if inside:
+            print("hull of", n, "left out, because it holds", inside)
+            continue
+        out[n] = [[encode(q.exterior)] for q in parts]
+    print(len(out), "hulls:", ", ".join(out))
+    return out
+
+
 def encode(ring):
     """Closed ring -> flat delta-coded integers at 1e-4 degree."""
     q = np.round(np.asarray(ring.coords)[:-1] * 1e4).astype(int)
@@ -413,7 +455,7 @@ def main():
     print(nv, "outline vertices")
     dump = lambda name, d: (OUT / name).write_text(json.dumps(d, ensure_ascii=False, separators=(",", ":")))
     dump("world.json", {"earthKm": EARTH_KM, "places": places_out, "waters": waters_out, "groups": GROUPS})
-    dump("shapes.json", {"outlines": outlines, "coasts": coast_draw, "shores": shores(outlines, coast_draw), "divides": divides(waters)})
+    dump("shapes.json", {"outlines": outlines, "coasts": coast_draw, "shores": shores(outlines, coast_draw), "hulls": hulls(geo, adj), "divides": divides(waters)})
     for f in OUT.iterdir():
         print(f.name, f.stat().st_size)
     print("shortest borders:", sorted(((round(l, 4), *k) for k, l in lengths.items()))[:25])

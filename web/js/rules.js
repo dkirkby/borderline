@@ -71,10 +71,17 @@ export class Atlas {
     return this.nextTo[name].map((to) => ({ name: to, turn: turn + this.turnOver(name, to) }));
   }
 
-  // Steps to `target`, on the given turn, from everywhere that leads to it (by `spot`)
-  stepsTo(target, goal = 0) {
-    const togo = { [spot(target, goal)]: 0 };
-    const queue = [{ name: target, turn: goal }];
+  // Where a game ends: at the target or, with `nextDoor`, at any country one move from it. That doesn't count if the
+  // game starts at one.
+  goals(start, target, nextDoor) {
+    const beside = nextDoor ? this.nextTo[target].filter((name) => name in this.places) : [];
+    return beside.includes(start) ? [target] : [target, ...beside];
+  }
+
+  // Steps to the nearest of `goals`, on the given turn, from everywhere that leads to one (by `spot`)
+  stepsTo(goals, goal = 0) {
+    const queue = goals.map((name) => ({ name, turn: goal }));
+    const togo = Object.fromEntries(queue.map(({ name, turn }) => [spot(name, turn), 0]));
     for (const at of queue) { // grows as it goes
       for (const from of this.moves(at)) { // every move works both ways
         if (Math.abs(from.turn) > MAX_TURN || spot(from.name, from.turn) in togo) continue;
@@ -85,10 +92,10 @@ export class Atlas {
     return togo;
   }
 
-  // A route with the fewest steps to `target`, on turn `goal`, as the names to give. Null if there is none. `from` is
-  // { name, turn }, a country or a body of water.
-  route(from, target, goal = 0) {
-    const togo = this.stepsTo(target, goal);
+  // A route with the fewest steps to any of `goals`, on turn `goal`, as the names to give. Null if there is none. `from`
+  // is { name, turn }, a country or a body of water.
+  route(from, goals, goal = 0) {
+    const togo = this.stepsTo(goals, goal);
     const left = ({ name, turn }) => togo[spot(name, turn)];
     if (left(from) === undefined) return null;
     const out = [];
@@ -102,9 +109,10 @@ export class Atlas {
 }
 
 // From one country to another or, with `around` 1 (east) or -1 (west), around the world and back to the same one.
-// That needs an atlas with `around` on.
+// That needs an atlas with `around` on. With `nextDoor`, for when the player can see where the target is, it is enough to get
+// to a country that borders it or has a ferry to it. Trips around the world still have to end at home.
 export class Game {
-  constructor(atlas, start, target, around = 0) {
+  constructor(atlas, start, target, around = 0, nextDoor = false) {
     this.atlas = atlas;
     this.start = start;
     this.target = target;
@@ -119,7 +127,18 @@ export class Game {
     this.misses = 0;
     this.hints = 0;
     this.status = "playing"; // playing | won
-    this.best = atlas.route({ name: start }, target, around);
+    this.setNextDoor(nextDoor);
+  }
+
+  // Change whether next door is near enough. The game is won at once if the player is there.
+  setNextDoor(on) {
+    this.goals = this.atlas.goals(this.start, this.target, on && !this.around);
+    this.best = this.atlas.route({ name: this.start }, this.goals, this.around);
+    this.#checkWon();
+  }
+
+  #checkWon() {
+    if (!this.sea && this.steps && this.turn === this.around && this.goals.includes(this.at)) this.status = "won";
   }
 
   // The country or body of water the player is in
@@ -179,7 +198,7 @@ export class Game {
       const d = Math.abs(bearing(here, point) - ahead);
       return Math.min(d, 2 * Math.PI - d);
     };
-    const togo = atlas.stepsTo(target, goal);
+    const togo = atlas.stepsTo(this.goals, goal);
     const left = togo[spot(this.here, turn)];
     if (left === undefined) return null;
     const [best] = atlas.moves({ name: this.here, turn }).filter((next) => togo[spot(next.name, next.turn)] === left - 1).map((next) => {
@@ -213,7 +232,7 @@ export class Game {
     this.been.add(spot(entry.name, this.turn));
     this.trail.push({ name: entry.name, kind: entry.kind });
     this.steps++;
-    if (this.at === this.target && this.turn === this.around && !this.sea) this.status = "won";
+    this.#checkWon();
     return result;
   }
 }
@@ -227,14 +246,14 @@ function bearing([lon0, lat0], [lon1, lat1]) {
 }
 
 // Pick a start and a non-adjacent target whose best route has a sensible length.
-export function pickRound(atlas, { min = 3, max = 12, random = Math.random } = {}) {
+export function pickRound(atlas, { min = 3, max = 12, nextDoor = false, random = Math.random } = {}) {
   const pool = Object.keys(atlas.places).filter((n) => atlas.places[n].target);
   const pick = () => pool[Math.floor(random() * pool.length)];
   for (;;) {
     const start = pick();
     const target = pick();
     if (start === target || atlas.nextTo[start].includes(target)) continue;
-    const route = atlas.route({ name: start }, target);
+    const route = atlas.route({ name: start }, atlas.goals(start, target, nextDoor));
     if (route && route.length >= min && route.length <= max) return { start, target };
   }
 }
@@ -245,7 +264,7 @@ export function pickAround(atlas, { random = Math.random } = {}) {
   for (;;) {
     const start = pool[Math.floor(random() * pool.length)];
     const around = random() < 0.5 ? 1 : -1;
-    if (atlas.route({ name: start }, start, around)) return { start, target: start, around };
+    if (atlas.route({ name: start }, [start], around)) return { start, target: start, around };
   }
 }
 

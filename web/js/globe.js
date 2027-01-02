@@ -198,6 +198,8 @@ const FERRY = {
       gl_FragColor = vec4(mix(color, strong, vUsed), 1.0);
     }`,
 };
+const HULL_STRENGTH = 0.38; // how much of the color shows between scattered islands
+const HULL_WATER = "#5b9fc4"; // what that color is over satellite texture
 const DASH_PX = 9; // at least this long, with the gap after it, and up to twice that as the player zooms in
 
 const ANCHOR = `<svg viewBox="0 0 24 24"><path d="M12 7.5v13M7.5 11h9M4.5 14c.4 4 3.5 6.5 7.5 6.5s7.1-2.5 7.5-6.5"/><circle cx="12" cy="5" r="2.5"/></svg>`;
@@ -226,6 +228,7 @@ export class Globe {
     this.shared = { camera: { value: 1 }, pixels: { value: new THREE.Vector2(1, 1) },
       coasts: { value: 1 }, sunward: { value: new THREE.Vector3() }, clock: { value: 0 }, density: { value: this.renderer.getPixelRatio() } };
     this.places = new Map(); // name -> { fill, line, label }
+    this.hulls = new Map(); // name -> mesh
     this.waters = new Map(); // name -> { mesh, label, from: [place] }
     this.ports = new Map();  // name -> label
     this.course = null;      // { line, core, ship, end, before } for Seafaring
@@ -282,6 +285,8 @@ export class Globe {
     this.ferries?.geometry.attributes.used.array.fill(0);
     if (this.ferries) this.ferries.geometry.attributes.used.needsUpdate = true;
     this.waiting = [];
+    for (const mesh of this.hulls.values()) this.#drop(mesh);
+    this.hulls.clear();
     this.fades.clear();
     this.invalidate();
   }
@@ -321,6 +326,39 @@ export class Globe {
     item.fill.material.uniforms.color.value.copy(ink);
     item.label.el.dataset.style = style;
     item.label.order = ++this.labelOrder;
+    this.#drawHull(name);
+    this.invalidate();
+  }
+
+  // Tint the sea between the islands of a filled country that is mostly water: a faint version of its own color, or blue
+  // when it has satellite texture. Most countries have no such hull.
+  #drawHull(name) {
+    const rings = this.shapes.hulls[name];
+    if (!rings) return;
+    const place = this.places.get(name);
+    let mesh = this.hulls.get(name);
+    if (!place?.filled && !this.studying) {
+      if (mesh) this.#drop(mesh);
+      this.hulls.delete(name);
+      return;
+    }
+    if (!mesh) {
+      mesh = new THREE.Mesh(fillGeometry(rings), this.#material(SEA, {
+        color: { value: new THREE.Color() }, opacity: { value: 0 }, strength: { value: HULL_STRENGTH },
+      }));
+      mesh.renderOrder = 1.25; // over the sea and any tint along coasts, under the water lines
+      mesh.frustumCulled = false;
+      this.earth.add(mesh);
+      this.#fadeIn(mesh);
+      this.hulls.set(name, mesh);
+    }
+    const textured = this.layers.layers.texture.on, { color } = mesh.material.uniforms;
+    color.value.set(textured ? HULL_WATER : INK[this.world.places[name].color]);
+    if (!textured && (!place?.filled || place.style === "visited")) color.value.lerp(new THREE.Color("#f3f3f0"), 0.38); // as the islands are
+  }
+
+  #drawHulls() {
+    for (const name of Object.keys(this.shapes.hulls)) this.#drawHull(name);
     this.invalidate();
   }
 
@@ -328,6 +366,7 @@ export class Globe {
   async setLayer(name, on) {
     const ok = await this.layers.set(name, on);
     this.labelLayer.dataset.texture = this.layers.layers.texture.on;
+    this.#drawHulls();
     this.#drawBorders();
     return ok;
   }
@@ -401,6 +440,7 @@ export class Globe {
     if (on === !!this.studying && waters === !!this.seas && !Object.keys(canals).length) return;
     if (on !== !!this.studying) this.#showAtlas(on);
     this.studying = on;
+    this.#drawHulls();
     this.seas = waters;
     this.base.material.uniforms.plaster.value.set(waters ? "#cfe3ee" : "#f3f3f0");
     if (waters && !this.divides) {
@@ -614,6 +654,7 @@ export class Globe {
       for (const m of [place.fill, place.line, place.core]) this.#drop(m);
       place.label.remove();
       this.places.delete(name);
+      this.#drawHull(name);
     }
     if (water) { this.#drop(water.mesh); water.label.remove(); this.waters.delete(name); }
     this.invalidate();

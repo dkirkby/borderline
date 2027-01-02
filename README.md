@@ -25,6 +25,8 @@ No install step is needed. To set up a particular first game, add `?from=Chad&to
   never to a country they border. A few long ones cross the oceans, such as Cape Verde to Brazil.
 - Six places where (almost) nobody lives, such as Bouvet Island, have no ferry. They are never a start or a destination.
 - To add or remove ferries, see [Ferries](#ferries).
+- With **Target** on, you can see where you are heading, so the game ends next door: in any country that borders the target or has
+  a ferry to it. Turn Target off to have to find the target itself. Changing it takes effect at once, even mid-game.
 - The game picks pairs whose shortest route is 3 to 12 steps (`pickRound` in `web/js/rules.js`). A pair set in the address can be any length.
 - Going back somewhere you have already visited is a move like any other, and costs a step.
 - **Hint** outlines a good next move and spells out its name, one letter every 5 seconds (`HINT_LETTER_MS` in
@@ -47,12 +49,14 @@ restart.
   "Pacific" pick the north or south half on your coast.
 - When you come to a water from another one, the whole of its coast is tinted instead of just the part by your country.
 - The Suez and Panama canals are only for Seafaring.
+- With **Target** on, next door means over a land border, as there are no ferries. An island has to be reached itself.
 - **Study the map** also names every body of water and draws the lines between them.
 
 ### Around the world
 
 Leave a country and come back to it having gone right round the globe, east or west as told. You move over borders and by ferry,
-just as in Overland. The "Bodies of water" option makes no difference here.
+just as in Overland. The "Bodies of water" option makes no difference here, and with **Target** on you still have to get all the
+way home.
 
 - You finish when you are home with every meridian crossed in the right direction. Going back the other way undoes the
   meridians it crosses, so the trip counts only if you have gone 360° round in all.
@@ -103,12 +107,15 @@ These menu options are remembered on each device. Water lines, All borders and T
 - **Earth clock** shades the night side of the globe. Each minute of play is a day on earth, starting at midnight UTC on
   1 January 2027, and the sun is where it would really be at that date and time (`web/js/sun.js`).
 - **All borders** draws the outline of every country that isn't filled in, coasts included, in a light warm gray without names.
-- **Target** shows and names the country you are heading for.
+- **Target** shows and names the country you are heading for. In Overland it also lets you finish next door to it.
 
 Terrain and urban work alone or together, and only on countries that are filled in. Only the tiles in view are downloaded.
 
 Filled countries have lines along their borders and, with water lines off, along their coasts. An island that belongs to
 one country gets none once it is filled in.
+
+The sea between the islands of 34 scattered groups, such as the Marshall Islands and Vanuatu, is tinted when they are filled in:
+with a faint version of their own colour or, with **Terrain** on, in blue.
 
 **Pause** in the menu stops the timer, and with it the Earth clock and any hint being spelled out, until you press **Resume**.
 
@@ -165,6 +172,9 @@ Names sit where Natural Earth puts them. A country merged from several of its un
 `shores()` in the same file works out which edges of each outline are coast, for the water lines. Neighbours share their
 borders exactly, so an edge that only one country has is coast. It leaves out river mouths under 3 km wide and a few gaps
 between borders on land, such as Bir Tawil between Egypt and Sudan.
+
+`hulls()` finds the island groups whose sea is tinted, and the convex hull of each. They have no land border, at most 30,000 km² of
+land (`HULL_LAND_KM2`) that covers no more than a fifth of the hull (`HULL_LAND_SHARE`), and no one else's land inside.
 
 ### Ferries
 
